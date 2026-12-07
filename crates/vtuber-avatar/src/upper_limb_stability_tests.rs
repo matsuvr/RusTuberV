@@ -227,7 +227,20 @@ fn arm_noise_response(fps: u32, with_body: bool, noise: &[[[f32; 3]; 2]]) -> (f6
         ));
         let joints = app.world().resource::<UpperLimbState>().path.current[side].unwrap();
         assert!(joints.valid());
-        assert!(joints.joint_domain(&displayed).unwrap().1 >= -64.0 * f32::EPSILON);
+        // Measure the rendered humerus relative to the rendered girdle.
+        let rotation = |entity| {
+            app.world()
+                .get::<GlobalTransform>(entity)
+                .unwrap()
+                .rotation()
+        };
+        let girdle = rotation(displayed.shoulder.unwrap())
+            * displayed.rest.shoulder.unwrap().global_rotation.inverse();
+        let upper =
+            rotation(displayed.upper_arm) * displayed.rest.upper_arm.global_rotation.inverse();
+        let (margins, _) =
+            crate::joint_limits::shoulder_margins(&displayed, girdle, upper).unwrap();
+        assert!(margins.into_iter().all(|margin| margin >= 0.0));
         assert!(
             joints.angles[3] > 60.0_f32.to_radians(),
             "tracking must not silently freeze at rest"

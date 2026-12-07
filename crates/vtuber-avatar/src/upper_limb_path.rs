@@ -231,6 +231,7 @@ fn fingers(a: HandFingerPose, b: HandFingerPose, t: f32) -> HandFingerPose {
         *q = lerp(*q, b);
     }
     out.thumb_spread = lerp(a.thumb_spread, b.thumb_spread);
+    out.constrain_spread();
     out
 }
 
@@ -405,7 +406,7 @@ pub(crate) fn check_transition(
             .flat_map(|(margins, _)| margins)
             .copied()
             .fold(f32::INFINITY, f32::min);
-        if margin < -64.0 * f32::EPSILON {
+        if margin < 0.0 {
             return None;
         }
         let endpoint_a = domain(start)?;
@@ -583,6 +584,26 @@ mod tests {
                 assert_eq!(path.busy(), number(&row["tick"]) < 8);
             }
         });
+    }
+
+    #[test]
+    fn deep_flexion_closes_spread_during_path_interpolation() {
+        let open = HandFingerPose {
+            fingers: [[0.0; 3]; 4],
+            spread: [0.35; 4],
+            thumb: [0.0; 2],
+            thumb_spread: 0.0,
+            thumb_cmc: [0.0; 2],
+        };
+        for sign in [-1.0, 1.0] {
+            let fist = HandFingerPose {
+                fingers: [[sign * 1.57, 0.0, 0.0]; 4],
+                spread: [0.0; 4],
+                ..open
+            };
+            assert_eq!(fingers(open, fist, 0.95).spread, [0.0; 4]);
+            assert_eq!(fingers(fist, open, 0.05).spread, [0.0; 4]);
+        }
     }
 
     #[test]

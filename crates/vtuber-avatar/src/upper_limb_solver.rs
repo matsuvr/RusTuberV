@@ -1034,7 +1034,7 @@ impl Problem<'_> {
 
     pub fn feasible(&self, evaluation: &Evaluation) -> bool {
         evaluation.clearance >= self.contact_offset() - self.tolerance
-            && evaluation.joint_margin >= -64.0 * f32::EPSILON
+            && evaluation.joint_margin >= 0.0
     }
 }
 

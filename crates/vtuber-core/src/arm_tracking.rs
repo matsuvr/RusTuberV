@@ -162,6 +162,21 @@ pub struct HandFingerPose {
     pub thumb_cmc: [f32; 2],
 }
 
+impl HandFingerPose {
+    /// Maximum finger opening at the given signed MCP flexion, in radians.
+    pub fn spread_limit(mcp: f32) -> f32 {
+        0.35 * (1.0 - (mcp.abs() / 1.40).min(1.0))
+    }
+
+    /// Enforce collateral ligament limits after blending or replacing flexion.
+    pub fn constrain_spread(&mut self) {
+        for ([mcp, _, _], spread) in self.fingers.iter().zip(&mut self.spread) {
+            let limit = Self::spread_limit(*mcp);
+            *spread = spread.clamp(-limit, limit);
+        }
+    }
+}
+
 /// Shoulder-relative target in units of the subject's calibrated total arm length.
 ///
 /// The canonical front-view basis is +X image-right, +Y up, +Z toward the

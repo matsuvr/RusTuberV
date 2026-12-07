@@ -192,7 +192,7 @@ impl AutoNeutralCollector {
         }
 
         let candidate = Candidate {
-            captured_at: sample.inference_finished_at,
+            captured_at: sample.captured_at,
             transform: sample.camera_to_face,
             gaze: GazeNeutralCandidate::from_observation(observe_mediapipe_gaze(
                 &sample.blendshapes,
@@ -255,7 +255,7 @@ impl AutoNeutralCollector {
             return Err(AutoNeutralError::InvalidTransform);
         }
         let candidate = Candidate {
-            captured_at: sample.inference_finished_at,
+            captured_at: sample.captured_at,
             transform: sample.camera_to_face,
             gaze: GazeNeutralCandidate::from_observation(observe_mediapipe_gaze(
                 &sample.blendshapes,
@@ -458,6 +458,8 @@ mod tests {
             let mut sequence = 0;
             let mut origin = 0;
             for row in states {
+                let was_robust = collector.robust_window_active;
+                let previous_reference = collector.reference();
                 match row["event"].as_str().unwrap() {
                     "reset" => {
                         origin += 2_000_000_000;
@@ -484,13 +486,22 @@ mod tests {
                                 .pose_reference_changed
                         );
                     }
+                    "gap" => {
+                        origin += 3_000_000_000;
+                        sequence += 1;
+                        collector.observe(&sample(sequence, origin, 2.0)).unwrap();
+                        assert_eq!(collector.reference(), previous_reference);
+                    }
                     "seed" | "later" => {
                         let gap = number(&row["gapNs"]) as u64;
                         for _ in 0..number(&row["batch"]) {
                             sequence += 1;
-                            collector
-                                .observe(&sample(sequence, origin + gap, 1.0))
-                                .unwrap();
+                            let mut face = sample(sequence, origin + gap, 1.0);
+                            // Vary processing latency independently of the camera clock.
+                            if row["event"] == "later" {
+                                face.inference_finished_at.0 += 36_000_000;
+                            }
+                            collector.observe(&face).unwrap();
                         }
                     }
                     other => panic!("{other}"),
@@ -505,6 +516,10 @@ mod tests {
                     number(&row["recent"])
                 );
                 assert_eq!(collector.robust_window_active, row["robust"]);
+                assert_eq!(
+                    !was_robust && collector.robust_window_active,
+                    row["activated"]
+                );
             }
         });
     }

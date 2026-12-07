@@ -7,3 +7,6 @@ Examples, documentation, test assets, and repository metadata are not vendored.
 
 Local change: ignore overrides targeting an expression's own procedural group
 (VRMC_vrm 1.0, expressions.md, Procedural override).
+
+Local change: support VRMC_springBone_limit 1.0 in the spring-bone solver.
+Upstream pull request: https://github.com/not-elm/bevy_vrm1/pull/81

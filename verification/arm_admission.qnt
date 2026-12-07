@@ -1,5 +1,5 @@
-// Clearance and joint margin are distances from the two numerical acceptance
-// thresholds used by Problem::feasible. 0 is exactly on the boundary.
+// Clearance is relative to the collision buffer. Joint is the signed margin
+// to the anatomical ROM itself: any negative value is outside the domain.
 module arm_admission {
   var clearance: int
   var joint: int

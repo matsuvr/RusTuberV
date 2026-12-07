@@ -24,7 +24,8 @@ impl VrmExtensions {
             vrmc_vrm: serde_json::from_value(obtain_vrmc_vrm(json)?)?,
             vrmc_spring_bone: obtain_vrmc_springs(json)
                 .ok()
-                .map(|v| serde_json::from_value(v).unwrap()),
+                .map(serde_json::from_value)
+                .transpose()?,
         })
     }
 

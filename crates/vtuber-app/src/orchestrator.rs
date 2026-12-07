@@ -49,6 +49,7 @@ pub struct PendingLoadRequest {
 pub struct PendingAvatarImport {
     /// Source path chosen by the user.
     pub path: PathBuf,
+    source_id: String,
     /// Review shown in the consent sheet.
     pub review: VrmLicenseReview,
     /// Whether the user checked the acceptance checkbox.
@@ -244,7 +245,7 @@ impl Orchestrator {
                 self.last_error = Some(OrchestratorError::FileDialogFailed(error.clone()));
             }
             UiAction::ImportAvatar { path } => {
-                self.import_avatar(path);
+                self.import_avatar(path.clone(), None);
             }
             UiAction::RequestAvatarImportReview { path } => {
                 self.request_avatar_import_review(path);
@@ -266,20 +267,16 @@ impl Orchestrator {
             }
             UiAction::RetryAfterError => {
                 if matches!(self.last_error, Some(OrchestratorError::InferenceFailed(_))) {
-                    self.inference_retry_requested = true;
                     self.last_error = None;
-                    if self.capture_desired {
+                    // Stop completion returns to Idle. Auto-start then rechecks the avatar and camera.
+                    if self.pipeline_state != PipelineState::Stopping
+                        && (self.capture_desired || self.selected_camera.is_some())
+                    {
+                        self.inference_retry_requested = true;
                         self.pipeline_state = PipelineState::Starting;
-                        // Capture is still owned by the current session; only
-                        // the inference worker needs to be restarted.
-                        self.capture_ack = true;
-                    } else if self.selected_camera.is_some() {
-                        // An inference failure stops capture as part of
-                        // recovery. The retry must therefore request a fresh
-                        // camera start instead of reusing a stopped session.
-                        self.pipeline_state = PipelineState::Starting;
+                        // A live capture only needs its inference worker restarted.
+                        self.capture_ack = self.capture_desired;
                         self.capture_desired = true;
-                        self.capture_ack = false;
                     }
                 }
                 self.retry_avatar_load();
@@ -359,12 +356,12 @@ impl Orchestrator {
     /// On success a [`PendingLoadRequest`] is queued while the accepted model
     /// remains selected. The sync system drains the pending request and emits a
     /// `LoadImportedAvatarRequest` that the avatar lifecycle consumes.
-    fn import_avatar(&mut self, path: &Path) {
+    fn import_avatar(&mut self, path: PathBuf, reviewed_id: Option<String>) {
         self.import_state = ImportState::InProgress;
         self.last_error = None;
 
         let request_id = self.begin_avatar_request();
-        self.pending_file_work = Some((request_id, AvatarFileWork::Import(path.to_path_buf())));
+        self.pending_file_work = Some((request_id, AvatarFileWork::Import { path, reviewed_id }));
     }
 
     /// Queues an imported model for background load preparation without replacing
@@ -396,10 +393,15 @@ impl Orchestrator {
             return;
         }
         match result {
-            Ok(AvatarFileResult::Review { path, review }) => {
+            Ok(AvatarFileResult::Review {
+                path,
+                review,
+                source_id,
+            }) => {
                 self.import_state = ImportState::Idle;
                 self.pending_avatar_import = Some(PendingAvatarImport {
                     path,
+                    source_id,
                     review,
                     accepted: false,
                 });
@@ -452,15 +454,9 @@ impl Orchestrator {
 
     /// Imports the reviewed model only after explicit acceptance.
     fn accept_avatar_import_review(&mut self) {
-        let Some(pending) = &self.pending_avatar_import else {
-            return;
-        };
-        if !pending.accepted {
-            return;
+        if let Some(pending) = self.pending_avatar_import.take_if(|p| p.accepted) {
+            self.import_avatar(pending.path, Some(pending.source_id));
         }
-        let path = pending.path.clone();
-        self.pending_avatar_import = None;
-        self.import_avatar(&path);
     }
 
     /// Dismisses the review without importing.

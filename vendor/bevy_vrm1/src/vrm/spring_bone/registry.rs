@@ -1,5 +1,5 @@
 use crate::vrm::gltf::extensions::vrmc_spring_bone::{
-    Collider, ColliderShape, Spring, SpringJoint, VRMCSpringBone,
+    Collider, ColliderShape, Spring, SpringBoneLimit, VRMCSpringBone,
 };
 use crate::vrm::spring_bone::SpringJointProps;
 use bevy::app::App;
@@ -51,31 +51,44 @@ impl SpringColliderRegistry {
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
-pub(crate) struct SpringJointPropsRegistry(pub(crate) HashMap<Name, SpringJointProps>);
+pub(crate) struct SpringJointPropsRegistry(
+    pub(crate) HashMap<Name, (SpringJointProps, Option<SpringBoneLimit>)>,
+);
 
 impl SpringJointPropsRegistry {
     pub fn new(
-        joints: &[SpringJoint],
+        spring_bone: &VRMCSpringBone,
         node_assets: &Assets<GltfNode>,
         nodes: &[Handle<GltfNode>],
     ) -> Self {
         Self(
-            joints
+            spring_bone
+                .springs
                 .iter()
-                .filter_map(|joint| {
+                .flat_map(|spring| {
+                    spring
+                        .joints
+                        .iter()
+                        .enumerate()
+                        .map(|(index, joint)| (joint, index + 1 < spring.joints.len()))
+                })
+                .filter_map(|(joint, is_head)| {
                     let node_handle = nodes.get(joint.node)?;
                     let node = node_assets.get(node_handle)?;
                     let dir = joint.gravity_dir?;
-                    Some((
-                        Name::new(node.name.clone()),
-                        SpringJointProps {
-                            drag_force: joint.drag_force?,
-                            gravity_power: joint.gravity_power?,
-                            hit_radius: joint.hit_radius?,
-                            stiffness: joint.stiffness?,
-                            gravity_dir: Vec3::new(dir[0], dir[1], dir[2]),
-                        },
-                    ))
+                    let props = SpringJointProps {
+                        drag_force: joint.drag_force?,
+                        gravity_power: joint.gravity_power?,
+                        hit_radius: joint.hit_radius?,
+                        stiffness: joint.stiffness?,
+                        gravity_dir: Vec3::from_array(dir),
+                    };
+                    let limit = joint
+                        .extensions
+                        .spring_bone_limit
+                        .filter(|_| is_head)
+                        .map(|extension| extension.limit);
+                    Some((Name::new(node.name.clone()), (props, limit)))
                 })
                 .collect(),
         )

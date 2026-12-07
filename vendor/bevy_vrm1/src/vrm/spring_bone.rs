@@ -1,4 +1,5 @@
 pub(crate) mod initialize;
+pub(crate) mod limit;
 pub mod registry;
 mod update;
 
@@ -95,6 +96,7 @@ impl Plugin for VrmSpringBonePlugin {
             .register_type::<SpringColliders>()
             .register_type::<SpringCenterNode>()
             .register_type::<SpringJointProps>()
+            .register_type::<limit::SpringBoneLimit>()
             .add_plugins((
                 SpringBoneInitializePlugin,
                 SpringBoneRegistryPlugin,

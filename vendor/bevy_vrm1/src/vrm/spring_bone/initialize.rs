@@ -1,4 +1,4 @@
-use crate::prelude::ChildSearcher;
+use crate::prelude::{ChildSearcher, SpringBoneLimit};
 use crate::vrm::humanoid_bone::RequestInitializeHumanoidBones;
 use crate::vrm::spring_bone::registry::{
     SpringColliderRegistry, SpringJointPropsRegistry, SpringNodeRegistry,
@@ -36,11 +36,15 @@ fn apply_initialize_joint_props(
     let Ok(nodes) = models.get(root) else {
         return;
     };
-    for (name, props) in nodes.iter() {
+    for (name, (props, limit)) in nodes.iter() {
         let Some(joint_entity) = child_searcher.find_from_name(root, name.as_str()) else {
             continue;
         };
-        commands.entity(joint_entity).insert(*props);
+        let mut joint = commands.entity(joint_entity);
+        joint.insert(*props);
+        if let Some(limit) = limit {
+            joint.insert(*limit);
+        }
     }
 }
 
@@ -108,6 +112,7 @@ fn init_spring_joint_states(
     par_commands: ParallelCommands,
     spring_roots: Query<&SpringRoot, Added<SpringRoot>>,
     joints: Query<&Transform>,
+    parents: Query<&ChildOf>,
     global_transforms: Query<&GlobalTransform>,
 ) {
     spring_roots.par_iter().for_each(|root| {
@@ -128,11 +133,24 @@ fn init_spring_joint_states(
                 .and_then(|center| global_transforms.get(center).ok())
                 .map(|center_gtf| tail_gtf.reparented_to(center_gtf).translation)
                 .unwrap_or(tail_gtf.translation());
+            // The next spring joint can be a descendant of the head.
+            let tail_in_head = if parents.get(joint_entity).is_ok_and(|p| p.parent() != head_entity) {
+                let Ok(head_gtf) = global_transforms.get(head_entity) else {
+                    continue;
+                };
+                head_gtf
+                    .affine()
+                    .inverse()
+                    .transform_vector3(tail_gtf.translation() - head_gtf.translation())
+            } else {
+                tail_tf.translation
+            };
+            let Some(bone_axis) = tail_in_head.try_normalize() else { continue };
             let state = SpringJointState {
                 prev_tail: tail_pos,
                 current_tail: tail_pos,
-                bone_axis: tail_tf.translation.normalize(),
-                bone_length: tail_tf.translation.length(),
+                bone_axis,
+                bone_length: tail_in_head.length(),
                 initial_local_matrix: head_tf.to_matrix(),
                 initial_local_rotation: head_tf.rotation,
             };

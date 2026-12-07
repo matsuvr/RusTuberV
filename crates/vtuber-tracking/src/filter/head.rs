@@ -5,13 +5,10 @@
 //! Euler-angle wrapping, gimbal-lock singularities, and independent per-axis
 //! low-pass artefacts.
 
-use nalgebra::UnitQuaternion;
+use nalgebra::{UnitQuaternion, Vector3};
 use vtuber_core::types::MonoTimeNs;
 
-use super::{
-    damped::{RotationSpring, shortest_arc},
-    time::elapsed_seconds,
-};
+use super::{damped::shortest_arc, time::elapsed_seconds};
 
 /// Parameters for the head rotation filter.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,11 +59,74 @@ impl HeadFilterParams {
     }
 }
 
+/// Multiplier for quiet-head smoothing relative to [`HeadFilterParams::time_constant_sec`].
+const QUIET_TAU_SCALE: f32 = 2.4;
+/// Upper cap for automatic quiet-band expansion when a caller passes a larger
+/// base time constant.
+const MAX_ADAPTIVE_QUIET_TAU_SEC: f32 = 0.065;
+/// Multiplier for fast-turn smoothing relative to [`HeadFilterParams::time_constant_sec`].
+const FAST_TAU_SCALE: f32 = 0.80;
+/// First-order low-pass time constant for angular speed estimation, in seconds.
+const ANGULAR_VELOCITY_TAU_SEC: f32 = 0.060;
+/// Angular speed dead zone (about 6 deg/s) to keep stationary noise in the quiet band.
+const ANGULAR_SPEED_DEAD_ZONE_RAD_PER_SEC: f32 = 0.105;
+/// Gain mapping excess squared angular speed (rad^2/s^2) to bandwidth expansion.
+const ANGULAR_SPEED_GAIN: f32 = 12.0;
+/// Residual angle dead zone (about 0.86 deg) so active turns/recoveries finish
+/// crisply while stationary micro-jitter stays in the quiet band.
+const ANGULAR_ERROR_DEAD_ZONE_RAD: f32 = 0.015;
+/// Gain mapping excess squared angular error (rad^2) to bandwidth expansion.
+const ANGULAR_ERROR_GAIN: f32 = 250.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FilterState {
-    spring: RotationSpring,
+    value: UnitQuaternion<f32>,
+    first_stage: UnitQuaternion<f32>,
     target: UnitQuaternion<f32>,
+    angular_velocity: Vector3<f32>,
     last_time: MonoTimeNs,
+}
+
+impl FilterState {
+    fn new(target: UnitQuaternion<f32>, timestamp: MonoTimeNs) -> Self {
+        Self {
+            value: target,
+            first_stage: target,
+            target,
+            angular_velocity: Vector3::zeros(),
+            last_time: timestamp,
+        }
+    }
+
+    fn adaptive_tau(&self, base_tau: f32, error_rad: f32) -> f32 {
+        let base_tau = base_tau.max(f32::EPSILON);
+        let quiet_tau = (base_tau * QUIET_TAU_SCALE).min(base_tau.max(MAX_ADAPTIVE_QUIET_TAU_SEC));
+        let fast_tau = (base_tau * FAST_TAU_SCALE).max(f32::EPSILON);
+        let speed = (self.angular_velocity.norm() - ANGULAR_SPEED_DEAD_ZONE_RAD_PER_SEC).max(0.0);
+        let residual = (error_rad - ANGULAR_ERROR_DEAD_ZONE_RAD).max(0.0);
+        let activity =
+            ANGULAR_SPEED_GAIN * speed * speed + ANGULAR_ERROR_GAIN * residual * residual;
+        (quiet_tau / (1.0 + activity)).max(fast_tau)
+    }
+
+    /// Exact two-stage first-order cascade on SO(3): matches critically damped
+    /// response at fixed tau and remains overshoot-free as tau adapts.
+    fn step_cascade(&mut self, target: UnitQuaternion<f32>, dt_sec: f32, base_tau: f32) {
+        let target = shortest_arc(self.value, target);
+        let first = shortest_arc(target, self.first_stage);
+        let value = shortest_arc(target, self.value);
+        let first_error = (target.inverse() * first).scaled_axis();
+        let value_error = (target.inverse() * value).scaled_axis();
+        let tau = self.adaptive_tau(base_tau, value_error.norm());
+        let elapsed = dt_sec / tau;
+        let decay = (-elapsed).exp();
+        let next_value_error = (value_error + first_error * elapsed) * decay;
+        let next_first_error = first_error * decay;
+        self.value = target * UnitQuaternion::from_scaled_axis(next_value_error);
+        self.value.renormalize();
+        self.first_stage = target * UnitQuaternion::from_scaled_axis(next_first_error);
+        self.first_stage.renormalize();
+    }
 }
 
 const RECOVERY_OBSERVATIONS: u8 = 3;
@@ -192,11 +252,7 @@ impl HeadRotationFilter {
         timestamp: MonoTimeNs,
     ) -> UnitQuaternion<f32> {
         let Some(mut state) = self.state else {
-            self.state = Some(FilterState {
-                spring: RotationSpring::new(target),
-                target,
-                last_time: timestamp,
-            });
+            self.state = Some(FilterState::new(target, timestamp));
             return target;
         };
 
@@ -207,15 +263,12 @@ impl HeadRotationFilter {
         // If dt is zero (same timestamp or backwards), keep the current
         // state. This also covers the zero/negative dt acceptance cases.
         if dt_sec <= 0.0 {
-            return state.spring.value;
+            return state.value;
         }
 
-        // Clamp tau away from zero before the damping step.
-        let tau = self.params.time_constant_sec.max(f32::EPSILON);
-
         // Choose the quaternion sign that gives the shortest arc.
-        let signed_target = shortest_arc(state.spring.value, target);
-        let error = (state.spring.value.inverse() * signed_target).scaled_axis();
+        let signed_target = shortest_arc(state.value, target);
+        let error = (state.value.inverse() * signed_target).scaled_axis();
         let max_step = if self.params.max_step_rad.is_finite() {
             self.params.max_step_rad.max(0.0)
         } else {
@@ -225,24 +278,29 @@ impl HeadRotationFilter {
             let rejected = observe_rejected_heading(self.rejected_heading, signed_target);
             if rejected.observations >= RECOVERY_OBSERVATIONS {
                 // Use the existing smooth reconnection path, preserving both
-                // rotation and angular velocity instead of reseeding the spring.
+                // rotation and first-stage state instead of reseeding.
                 return self.reconnect(signed_target, timestamp);
             }
             self.rejected_heading = Some(rejected);
             self.quarantined_samples = self.quarantined_samples.saturating_add(1);
-            return self.advance(timestamp).unwrap_or(state.spring.value);
+            return self.advance(timestamp).unwrap_or(state.value);
         }
         self.rejected_heading = None;
 
-        // A critically damped second-order response in the local rotation
-        // vector is the SO(3) equivalent of a biquad. The quaternion remains
-        // on SO(3); only the tangent-space error and velocity are filtered.
-        let smoothed = state.spring.step_local(signed_target, dt_sec, tau);
+        // Impulse-invariant velocity decay: identical whether a held sample
+        // is re-fed through `update` or stepped through `advance`.
+        let prev_target = shortest_arc(signed_target, state.target);
+        let target_delta = (prev_target.inverse() * signed_target).scaled_axis();
+        let vel_decay = (-dt_sec / ANGULAR_VELOCITY_TAU_SEC).exp();
+        state.angular_velocity =
+            state.angular_velocity * vel_decay + target_delta / ANGULAR_VELOCITY_TAU_SEC;
+
+        state.step_cascade(signed_target, dt_sec, self.params.time_constant_sec);
         state.target = signed_target;
         state.last_time = timestamp;
         self.state = Some(state);
 
-        smoothed
+        state.value
     }
 
     /// Continues the existing response toward the last accepted observation.
@@ -251,14 +309,12 @@ impl HeadRotationFilter {
         let state = self.state.as_mut()?;
         let dt = elapsed_seconds(timestamp, state.last_time, self.params.max_dt_sec);
         if dt > 0.0 {
-            state.spring.step_local(
-                state.target,
-                dt,
-                self.params.time_constant_sec.max(f32::EPSILON),
-            );
+            let vel_decay = (-dt / ANGULAR_VELOCITY_TAU_SEC).exp();
+            state.angular_velocity *= vel_decay;
+            state.step_cascade(state.target, dt, self.params.time_constant_sec);
             state.last_time = timestamp;
         }
-        Some(state.spring.value)
+        Some(state.value)
     }
 
     /// Ends an interrupted run of rejected observations without stopping motion.
@@ -275,7 +331,7 @@ impl HeadRotationFilter {
     ) -> UnitQuaternion<f32> {
         self.rejected_heading = None;
         if let Some(state) = self.state.as_mut() {
-            state.target = target;
+            state.target = shortest_arc(state.value, target);
             self.advance(timestamp).unwrap_or(target)
         } else {
             self.update(target, timestamp)
@@ -287,7 +343,7 @@ impl HeadRotationFilter {
     /// Returns `None` if the filter has not been initialized.
     #[must_use]
     pub fn current(&self) -> Option<UnitQuaternion<f32>> {
-        self.state.map(|s| s.spring.value)
+        self.state.map(|s| s.value)
     }
 }
 

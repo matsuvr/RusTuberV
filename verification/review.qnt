@@ -3,24 +3,36 @@
 module review {
   var phase: str
   var file: int
+  // A can be edited in place (contents 1 or 2). B has distinct contents 3.
+  var contentsA: int
+  var reviewed: int
+  var imported: int
   var checked: bool
   var event: str
   var authorized: bool
   action init = all {
+    contentsA' = 1, reviewed' = 0, imported' = 0,
     phase' = "Idle", file' = 0, checked' = false, event' = "init", authorized' = true,
   }
   action take(op: str): bool = {
     val choose = op == "chooseA" or op == "chooseB"
     val confirm = op == "confirm" and phase == "Review" and checked
     val cancel = op == "cancel" or op == "unload"
+    val contents = if (file == 1) contentsA else 3
+    val readReview = op == "complete" and phase == "Reading"
+    val readImport = op == "readImport" and phase == "Importing"
     val after =
       if (choose) "Reading"
       else if (cancel) "Idle"
-      else if (op == "complete" and phase == "Reading") "Review"
+      else if (readReview) "Review"
       else if (op == "error" and phase == "Reading") "Failed"
+      else if (readImport) (if (contents == reviewed) "Loaded" else "Failed")
       else if (confirm) "Importing"
       else phase
     all {
+      contentsA' = if (op == "editA") 3 - contentsA else contentsA,
+      reviewed' = if (readReview) contents else if (cancel or choose) 0 else reviewed,
+      imported' = if (readImport and contents == reviewed) contents else if (cancel or choose) 0 else imported,
       phase' = after, event' = op,
       file' = if (choose) { if (op == "chooseA") 1 else 2 } else if (cancel) 0 else file,
       checked' = (after == "Review" and (op == "check" or (checked and op != "uncheck"))),
@@ -33,10 +45,15 @@ module review {
   }
   action step = {
     nondet op = Set("chooseA", "chooseB", "cancel", "unload", "complete", "error",
-                    "stale", "check", "uncheck", "confirm").oneOf()
+                    "readImport", "editA", "stale", "check", "uncheck", "confirm").oneOf()
     take(op)
   }
-  val safety = authorized and (checked implies phase == "Review") and ((file == 0) == (phase == "Idle"))
+  val safety = (phase == "Loaded" implies (reviewed != 0 and imported == reviewed))
+    and (phase != "Loaded" implies imported == 0) and authorized and (checked implies phase == "Review") and ((file == 0) == (phase == "Idle"))
+  run editedSourceTest = init.then(take("chooseA")).then(take("complete")).then(take("check"))
+    .then(take("confirm")).then(take("editA")).then(take("readImport")).expect(phase == "Failed" and imported == 0)
+    .then(take("chooseA")).then(take("complete")).then(take("check")).then(take("confirm"))
+    .then(take("readImport")).expect(phase == "Loaded" and imported == 2)
   run replacedReviewTest = init.then(take("chooseA")).then(take("complete")).then(take("check"))
     .then(take("chooseB")).then(take("stale")).then(take("confirm")).expect(phase == "Reading")
     .then(take("complete")).then(take("confirm")).expect(phase == "Review")

@@ -16,21 +16,24 @@
 //! picked up again.
 //!
 
-use nalgebra::{Matrix3, Rotation3, UnitQuaternion, Vector3};
+use nalgebra::{Matrix3, Rotation3, UnitQuaternion, Vector2, Vector3};
 use vtuber_core::arm_tracking::{
-    ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmLandmarks, ArmTrackingTarget,
-    ArmTrackingTargets, HandFingerPose, PoseArmFrame, PoseWorldLandmark,
+    ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmImageLandmarks, ArmLandmarks,
+    ArmTrackingTarget, ArmTrackingTargets, HandFingerPose, PoseArmFrame, PoseWorldLandmark,
 };
 use vtuber_core::{FrameSeq, MonoTimeNs};
 
 use crate::filter::damped::{DEFAULT_MAX_DT_SEC, RotationSpring};
 use crate::filter::time::bounded_dt;
-use crate::hand_poses::{FingerSmootherState, HandPoseSelector};
+use crate::hand_poses::{FingerSmootherState, retarget_continuous_fingers};
 use crate::loss_blend::{LossBlend, LossBlendProfile};
 
 #[path = "arm_tracking_position.rs"]
 mod position;
-use position::ArmPositionSmoother;
+use position::{
+    ArmPositionSmoother, ComplementaryPlanarFusion, Image2dSource, ImageScaleCalibration,
+    isotropic_image_xy, measure_image_scale,
+};
 
 /// A fixed subject arm length measured at calibration, never remeasured per tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,7 +250,7 @@ fn palm_rotation(target: ArmTrackingTarget) -> Option<UnitQuaternion<f32>> {
 /// always uses this time constant. A detection teleport is
 /// rejected by [`ArmTrackingProfile::max_wrist_step`], and a real loss is eased
 /// back by the shared loss blend.
-const ARM_POSITION_TIME_CONSTANT_SEC: f32 = 0.125;
+const ARM_POSITION_TIME_CONSTANT_SEC: f32 = 0.140;
 
 /// Quiet/depth response of the independent shoulder-relative elbow observation.
 /// Large planar elbow motion accelerates without borrowing wrist movement.
@@ -769,10 +772,21 @@ impl ChannelPresence {
     };
 }
 
+/// Image-space observations for one anatomical side from the same camera frame.
+#[derive(Clone, Copy, Debug)]
+struct SideImageObservation {
+    image_size: [u32; 2],
+    pose: Option<ArmImageLandmarks>,
+    hand_wrist: Option<[f32; 2]>,
+}
+
 /// Per-side observation, calibration, smoothing, and blend state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ArmSideState {
     calibration: ArmCalibrationState,
+    image_scale: ImageScaleCalibration,
+    wrist_fusion: ComplementaryPlanarFusion,
+    elbow_fusion: ComplementaryPlanarFusion,
     source: Option<ArmTrackingTarget>,
     /// Previous usable observation, including a quarantined one. The jump
     /// limit is between observations, not against a permanently stale target.
@@ -792,13 +806,15 @@ struct ArmSideState {
     pole_blend: LossBlend,
     palm_blend: LossBlend,
     fingers_blend: LossBlend,
-    finger_poses: HandPoseSelector,
 }
 
 impl ArmSideState {
     const fn empty() -> Self {
         Self {
             calibration: ArmCalibrationState::new(),
+            image_scale: ImageScaleCalibration::new(),
+            wrist_fusion: ComplementaryPlanarFusion::new(),
+            elbow_fusion: ComplementaryPlanarFusion::new(),
             source: None,
             previous_wrist: None,
             smoother: None,
@@ -811,7 +827,6 @@ impl ArmSideState {
             pole_blend: LossBlend::new(),
             palm_blend: LossBlend::new(),
             fingers_blend: LossBlend::new(),
-            finger_poses: HandPoseSelector::new(),
         }
     }
 
@@ -838,6 +853,8 @@ impl ArmSideState {
     fn consume(
         &mut self,
         arm: Option<&ArmLandmarks>,
+        image: Option<SideImageObservation>,
+        captured_at: MonoTimeNs,
         profile: &ArmTrackingProfile,
         flexion_sign: f32,
     ) {
@@ -864,16 +881,23 @@ impl ArmSideState {
             .filter(|_| elbow_usable)
             .and_then(|value| measure_arm_reference(*value));
         self.calibration = update_arm_calibration(&self.calibration, sample);
+        let scale_sample = arm
+            .filter(|_| elbow_usable)
+            .zip(image.and_then(|img| img.pose.map(|pose| (pose, img.image_size))))
+            .and_then(|(value, (pose_img, size))| measure_image_scale(*value, pose_img, size));
+        self.image_scale.observe(scale_sample);
 
         let Some(reference) = self.calibration.confirmed_length() else {
             self.presence = ChannelPresence::NONE;
-            self.finger_poses.interrupt();
+            self.wrist_fusion.reset();
+            self.elbow_fusion.reset();
             return;
         };
         let Some(arm) = arm.filter(|_| wrist_usable) else {
             self.wrist_lost = true;
             self.presence = ChannelPresence::NONE;
-            self.finger_poses.interrupt();
+            self.wrist_fusion.reset();
+            self.elbow_fusion.reset();
             return;
         };
 
@@ -885,21 +909,68 @@ impl ArmSideState {
             });
         if teleported {
             self.presence = ChannelPresence::NONE;
-            self.finger_poses.interrupt();
+            self.wrist_fusion.reset();
+            self.elbow_fusion.reset();
             return;
         }
         self.wrist_lost = false;
 
         let mut target = target;
+        let arm_units_per_height = self
+            .image_scale
+            .confirmed()
+            .map(|meters_per_height| meters_per_height / reference.meters());
+        let shoulder_2d = image.and_then(|img| {
+            let pose = img.pose?;
+            isotropic_image_xy(pose.shoulder, img.image_size).map(|s| (s, img))
+        });
+        let wrist_2d = shoulder_2d.and_then(|(shoulder, img)| {
+            if let Some(hand_wrist) = img.hand_wrist
+                && let Some(q) = isotropic_image_xy(hand_wrist, img.image_size)
+            {
+                return Some((Image2dSource::Hand, q - shoulder));
+            }
+            let pose = img.pose?;
+            let q = isotropic_image_xy(pose.wrist, img.image_size)?;
+            Some((Image2dSource::Pose, q - shoulder))
+        });
+        let fused_wrist_xy = self.wrist_fusion.fuse(
+            Vector2::new(target.wrist[0], target.wrist[1]),
+            wrist_2d,
+            arm_units_per_height,
+            captured_at,
+            profile.max_wrist_step,
+        );
+        target.wrist[0] = fused_wrist_xy.x;
+        target.wrist[1] = fused_wrist_xy.y;
+
+        if elbow_usable {
+            let elbow_2d = shoulder_2d.and_then(|(shoulder, img)| {
+                let pose = img.pose?;
+                let q = isotropic_image_xy(pose.elbow, img.image_size)?;
+                Some((Image2dSource::Pose, q - shoulder))
+            });
+            let fused_elbow_xy = self.elbow_fusion.fuse(
+                Vector2::new(target.elbow_pole[0], target.elbow_pole[1]),
+                elbow_2d,
+                arm_units_per_height,
+                captured_at,
+                profile.max_wrist_step,
+            );
+            target.elbow_pole[0] = fused_elbow_xy.x;
+            target.elbow_pole[1] = fused_elbow_xy.y;
+        } else {
+            self.elbow_fusion.reset();
+        }
         let palm_observed = hand_usable && target.palm_normal.is_some();
         if !hand_usable {
             target.palm_normal = None;
             target.palm_forward = None;
             target.fingers = None;
         }
-        // Only a confirmed authored pose reaches the render-clock filter.
-        // The raw angles above are classification features, never bone targets.
-        target.fingers = self.finger_poses.observe(target.fingers, flexion_sign);
+        target.fingers = target
+            .fingers
+            .map(|pose| retarget_continuous_fingers(pose, flexion_sign));
         let fingers_observed = target.fingers.is_some();
         let mut elbow_tracked = false;
         if elbow_usable && let Some(pole) = stabilize_elbow_pole(self.last_pole, target) {
@@ -972,7 +1043,6 @@ impl ArmSideState {
 
     fn advance_without_observation(&mut self, now: MonoTimeNs, profile: &ArmTrackingProfile) {
         self.observe_motion(ChannelPresence::NONE, now);
-        self.finger_poses.interrupt();
         self.wrist_blend.advance(now, false, &profile.blend);
         self.pole_blend.advance(now, false, &profile.blend);
         self.palm_blend.advance(now, false, &profile.blend);
@@ -1049,6 +1119,7 @@ impl ArmTrackingState {
         for side in [&mut self.left, &mut self.right] {
             *side = ArmSideState {
                 calibration: side.calibration,
+                image_scale: side.image_scale,
                 ..ArmSideState::empty()
             };
         }
@@ -1105,14 +1176,21 @@ pub fn step_arm_tracking(
             Some(value) => (Some(&value.left), Some(&value.right)),
             None => (None, None),
         };
+        let side_image = |index: usize| {
+            frame.trace.map(|trace| SideImageObservation {
+                image_size: trace.image_size,
+                pose: trace.pose_image.get(index).copied().flatten(),
+                hand_wrist: trace.hand_image.get(index).copied().flatten(),
+            })
+        };
         // In a palms-down T-pose, left points +X and the thumb points +Z:
         // index cross little is +Y (dorsal), so inward flexion is negative.
         // The right hand reverses that sign. Presentation mirroring is later.
-        for (side, arm, flexion_sign) in [
-            (&mut state.left, left, -1.0),
-            (&mut state.right, right, 1.0),
+        for (side, arm, image, flexion_sign) in [
+            (&mut state.left, left, side_image(0), -1.0),
+            (&mut state.right, right, side_image(1), 1.0),
         ] {
-            side.consume(arm, profile, flexion_sign);
+            side.consume(arm, image, frame.captured_at, profile, flexion_sign);
             side.observe_motion(side.presence, frame.captured_at);
         }
     }
@@ -2664,7 +2742,7 @@ mod tests {
     }
 
     #[test]
-    fn finger_pose_switches_count_camera_frames_and_leave_the_other_hand_alone() {
+    fn continuous_finger_retargeting_responds_immediately_and_leaves_the_other_hand_alone() {
         let profile = ArmTrackingProfile::default();
         let open = ArmLandmarks {
             hand: Some(flat_hand([[0.0; 3]; 4], [0.0; 2])),
@@ -2691,39 +2769,25 @@ mod tests {
             Some(initial_right)
         );
 
-        // Even 120 render ticks of a changed camera frame count only once.
+        // First new observation updates the continuous finger target immediately
+        // and the render-clock smoother blends smoothly toward it.
         let frame = pose_frame(500, SETTLED_NS, Some(observation(closed, right)));
-        for tick in 0..120 {
-            let now = SETTLED_NS + tick * 8_333_333;
+        state = step_arm_tracking(&state, Some(&frame), MonoTimeNs(SETTLED_NS), &profile).0;
+        let source = state.left.source.unwrap().fingers.unwrap();
+        assert_ne!(source, initial);
+        assert_eq!(state.right.source.unwrap().fingers, Some(initial_right));
+        assert_ne!(
+            state.left.output.unwrap().fingers,
+            Some(source),
+            "render-clock filter smooths toward the new target without snapping"
+        );
+        for tick in 1..=30 {
+            let now = SETTLED_NS + tick * 16_666_667;
             state = step_arm_tracking(&state, Some(&frame), MonoTimeNs(now), &profile).0;
-            assert_eq!(state.left.source.unwrap().fingers, Some(initial));
             assert_eq!(state.right.source.unwrap().fingers, Some(initial_right));
         }
-        for seq in 1..=3 {
-            let now = SETTLED_NS + 1_000_000_000 + seq * OBSERVATION_STEP_NS;
-            let frame = pose_frame(500 + seq, now, Some(observation(closed, right)));
-            state = step_arm_tracking(&state, Some(&frame), MonoTimeNs(now), &profile).0;
-            let source = state.left.source.unwrap().fingers.unwrap();
-            if seq < 3 {
-                assert_eq!(source, initial);
-            } else {
-                assert_ne!(
-                    source, initial,
-                    "four new observations adopt the closed pose"
-                );
-                assert_ne!(
-                    state.left.output.unwrap().fingers,
-                    Some(source),
-                    "transition is blended"
-                );
-                assert_ne!(
-                    Some(source),
-                    observed_finger_pose(closed),
-                    "raw angles never pass through"
-                );
-            }
-            assert_eq!(state.right.source.unwrap().fingers, Some(initial_right));
-        }
+        let settled = state.left.output.unwrap().fingers.unwrap();
+        assert!((settled.fingers[0][1] - source.fingers[0][1]).abs() < 0.01);
     }
 
     #[test]

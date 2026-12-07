@@ -1,6 +1,10 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+pub use crate::vrm::spring_bone::limit::{
+    AngleLimit, SphericalLimit, SpringBoneLimit, SpringBoneLimitExtension, SpringJointExtensions,
+};
+
 #[derive(Serialize, Deserialize)]
 pub struct VRMCSpringBone {
     /// Represents the specification version of the `VRMC_springBone` extension.
@@ -61,6 +65,7 @@ pub struct Collider {
 #[derive(Serialize, Deserialize)]
 pub struct Spring {
     /// Spring name
+    #[serde(default)]
     pub name: String,
 
     /// The list of joints that make up the springBone.
@@ -77,15 +82,38 @@ pub struct Spring {
 #[derive(Serialize, Deserialize, Copy, Clone, Debug)]
 pub struct SpringJoint {
     pub node: usize,
-    #[serde(rename = "dragForce")]
+    #[serde(rename = "dragForce", default = "default_drag_force")]
     pub drag_force: Option<f32>,
-    #[serde(rename = "gravityDir")]
+    #[serde(rename = "gravityDir", default = "default_gravity_dir")]
     pub gravity_dir: Option<[f32; 3]>,
-    #[serde(rename = "gravityPower")]
+    #[serde(rename = "gravityPower", default = "default_gravity_power")]
     pub gravity_power: Option<f32>,
-    #[serde(rename = "hitRadius")]
+    #[serde(rename = "hitRadius", default = "default_hit_radius")]
     pub hit_radius: Option<f32>,
+    #[serde(default = "default_stiffness")]
     pub stiffness: Option<f32>,
+    #[serde(default, skip_serializing_if = "SpringJointExtensions::is_empty")]
+    pub extensions: SpringJointExtensions,
+}
+
+fn default_drag_force() -> Option<f32> {
+    Some(0.5)
+}
+
+fn default_gravity_dir() -> Option<[f32; 3]> {
+    Some([0.0, -1.0, 0.0])
+}
+
+fn default_gravity_power() -> Option<f32> {
+    Some(0.0)
+}
+
+fn default_hit_radius() -> Option<f32> {
+    Some(0.0)
+}
+
+fn default_stiffness() -> Option<f32> {
+    Some(1.0)
 }
 
 /// The shape of the collision detection for [Collider]

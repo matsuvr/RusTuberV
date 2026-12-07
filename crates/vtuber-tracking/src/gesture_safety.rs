@@ -66,6 +66,7 @@ pub fn suppress_isolated_middle_extension_pose(mut pose: HandFingerPose) -> Hand
         median3(index_dip, ring_dip, little_dip),
     ];
     pose.fingers = [index, folded_middle, ring, little];
+    pose.constrain_spread();
     pose
 }
 

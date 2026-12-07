@@ -94,37 +94,6 @@ fn quint_video_frame() {
 
 #[test]
 #[ignore = "generated Quint ITF traces"]
-fn quint_arm_admission() {
-    let chain = crate::upper_limb::tests::chain(crate::ArmSide::Left);
-    let tolerance = 64.0 * f32::EPSILON * chain.rest.total_arm_length;
-    let problem = crate::upper_limb_solver::Problem {
-        chains: [Some(&chain), None],
-        goals: [None, None],
-        geometry: &Default::default(),
-        body: &Default::default(),
-        body_curve: None,
-        tolerance,
-    };
-    let mut eval = problem.kinematics([None, None]).unwrap();
-    let contact_limit = chain.rest.total_arm_length * 0.002 - tolerance;
-    let joint_limit = -64.0 * f32::EPSILON;
-    let boundary = |threshold: f32, side: i64| match side {
-        -1 => threshold.next_down(),
-        0 => threshold,
-        1 => threshold.next_up(),
-        _ => panic!("unknown threshold partition"),
-    };
-    traces("arm_admission", |states| {
-        for row in states {
-            eval.clearance = boundary(contact_limit, number(&row["clearance"]));
-            eval.joint_margin = boundary(joint_limit, number(&row["joint"]));
-            assert_eq!(row["admitted"], problem.feasible(&eval));
-        }
-    });
-}
-
-#[test]
-#[ignore = "generated Quint ITF traces"]
 fn quint_slot() {
     traces("slot", |states| {
         let slot = LatestSlot::new();
@@ -355,6 +324,166 @@ fn quint_readback() {
                 output.is_rendering(),
                 output.is_active() || row["preview"].as_bool().unwrap()
             );
+        }
+    });
+}
+
+#[test]
+#[ignore = "generated Quint ITF traces"]
+fn quint_spring_bone_limit() {
+    use bevy::app::TaskPoolPlugin;
+    use bevy::prelude::{App, ChildOf, GlobalTransform, Time, Transform, TransformPlugin, Vec3};
+    use bevy_vrm1::prelude::{SpringJointProps, SpringJoints, SpringRoot, VRMCSpringBone};
+    use bevy_vrm1::vrm::spring_bone::{SpringColliders, VrmSpringBonePlugin};
+    use serde_json::json;
+
+    let first = Vec3::new(0.0, 1.0, 0.3).normalize();
+    let second = (first - Vec3::Z * 0.15).normalize();
+    traces("spring_bone_limit", |states| {
+        for row in states.iter().skip(1) {
+            let mut joints = [json!({"node": 0}), json!({"node": 1})];
+            let limited_joint = match row["limitJoint"].as_str().unwrap() {
+                "head" => Some(0),
+                "tail" => Some(1),
+                "none" => None,
+                joint => panic!("unknown limit joint {joint}"),
+            };
+            if let Some(index) = limited_joint {
+                joints[index]["extensions"] = json!({
+                    "VRMC_springBone_limit": {
+                        "specVersion": "1.0",
+                        "limit": { "hinge": { "angle": std::f32::consts::PI } },
+                    },
+                });
+            }
+            let colliders = [
+                json!({
+                    "node": 2,
+                    "shape": { "sphere": { "offset": [0.2, 1.0, -0.2], "radius": 0.5_f32.sqrt() } },
+                }),
+                json!({
+                    "node": 3,
+                    "shape": { "sphere": { "offset": (first + Vec3::Z * 0.05).to_array(), "radius": 0.2 } },
+                }),
+            ];
+            let count = number(&row["colliders"]) as usize;
+            let model: VRMCSpringBone = serde_json::from_value(json!({
+                "specVersion": "1.0",
+                "springs": [{ "joints": joints }],
+                "colliders": &colliders[..count],
+            }))
+            .unwrap();
+
+            let mut app = App::new();
+            app.add_plugins((
+                TaskPoolPlugin::default(),
+                TransformPlugin,
+                VrmSpringBonePlugin,
+            ));
+            let world = app.world_mut();
+            let mut time = Time::<()>::default();
+            time.advance_by(Duration::from_secs(1));
+            world.insert_resource(time);
+            let parent = world.spawn(Transform::IDENTITY).id();
+            let head = world
+                .spawn((
+                    Transform::from_scale(Vec3::splat(0.25)),
+                    ChildOf(parent),
+                    SpringJointProps {
+                        gravity_dir: Vec3::X - Vec3::Y,
+                        gravity_power: 1.0,
+                        ..Default::default()
+                    },
+                ))
+                .id();
+            // A constrained head also exercises a strand with an intermediate node.
+            let (tail_parent, tail_local) = if limited_joint == Some(0) {
+                let offset = Vec3::new(0.25, 0.5, 0.0);
+                let parent = world
+                    .spawn((
+                        Transform::from_translation(offset),
+                        GlobalTransform::from_translation(offset),
+                        ChildOf(head),
+                    ))
+                    .id();
+                (parent, Vec3::Y * 4.0 - offset)
+            } else {
+                (head, Vec3::Y * 4.0)
+            };
+            let tail = world
+                .spawn((
+                    Transform::from_translation(tail_local),
+                    GlobalTransform::from_translation(Vec3::Y),
+                    ChildOf(tail_parent),
+                ))
+                .id();
+
+            for (joint, entity) in model.springs[0].joints.iter().zip([head, tail]) {
+                if let Some(extension) = joint.extensions.spring_bone_limit {
+                    world.entity_mut(entity).insert(extension.limit);
+                }
+            }
+            let colliders = model
+                .colliders
+                .iter()
+                .map(|collider| (world.spawn(Transform::IDENTITY).id(), collider.shape))
+                .collect();
+            // The second simulated segment starts below the skipped node. Its
+            // resting tip is far enough away to clear both test colliders.
+            let tip = (limited_joint == Some(0)).then(|| {
+                world.entity_mut(tail).insert(SpringJointProps::default());
+                world
+                    .spawn((
+                        Transform::from_translation(Vec3::Y * 12.0),
+                        GlobalTransform::from_translation(Vec3::Y * 4.0),
+                        ChildOf(tail),
+                    ))
+                    .id()
+            });
+            world.entity_mut(head).insert(SpringRoot {
+                joints: SpringJoints([head, tail].into_iter().chain(tip).collect()),
+                colliders: SpringColliders(colliders),
+                ..Default::default()
+            });
+
+            app.update();
+
+            let world = app.world();
+            let actual = world.get::<Transform>(head).unwrap().rotation * Vec3::Y;
+            let expected_direction = |direction: &str| match direction {
+                "rest" => Vec3::Y,
+                "free" => Vec3::X,
+                "first" => first,
+                "second" => second,
+                direction => panic!("unknown direction {direction}"),
+            };
+            let expected = expected_direction(row["direction"].as_str().unwrap());
+            assert!(actual.abs_diff_eq(expected, 1e-5), "{actual} != {expected}");
+            let published = world.get::<GlobalTransform>(tail).unwrap().translation()
+                - world.get::<GlobalTransform>(head).unwrap().translation();
+            let expected = expected_direction(row["published"].as_str().unwrap());
+            assert!(
+                published.abs_diff_eq(expected, 1e-5),
+                "{published} != {expected}"
+            );
+            assert_eq!(
+                world.get::<Transform>(tail).unwrap().translation,
+                tail_local
+            );
+            if let Some(tip) = tip {
+                let start = expected_direction(row["nextHead"].as_str().unwrap());
+                let expected_tip = start + (Vec3::Y * 4.0 - start).normalize() * 3.0;
+                let actual_tip = world.get::<GlobalTransform>(tip).unwrap().translation();
+                assert!(
+                    actual_tip.abs_diff_eq(expected_tip, 1e-5),
+                    "{actual_tip} != {expected_tip}"
+                );
+            } else {
+                assert_eq!(
+                    world.get::<Transform>(tail).unwrap().rotation,
+                    Default::default()
+                );
+            }
         }
     });
 }

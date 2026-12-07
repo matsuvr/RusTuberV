@@ -22,11 +22,9 @@
 //!   kill confidence.
 //!
 //! Hysteresis is implemented with separate enter and exit thresholds.
-//! Once the gate is confident, confidence must fall below `exit_threshold`
-//! before bad frames are counted; once the gate is not confident, confidence
-//! must reach `enter_threshold` before good frames are counted. Values
-//! between the two thresholds do not change the counts, which prevents
-//! state oscillation when confidence hovers near a single threshold.
+//! A fresh result at or above the enter threshold counts as good. A result
+//! at or below the exit threshold counts as bad. A result between them
+//! interrupts both streaks and preserves the current confidence state.
 //!
 //! Consecutive-good and consecutive-bad counters are bounded to avoid
 //! overflow on a long stream of identical-quality frames.
@@ -391,40 +389,29 @@ impl ConfidenceGate {
         let valid = frame_confidence.is_finite() && (0.0..=1.0).contains(&frame_confidence);
         let c = if valid { frame_confidence } else { 0.0 };
 
-        let mut signal = ConfidenceSignal::None;
-
-        if self.is_confident {
-            if c <= self.params.exit_threshold {
-                self.bad_count = increment_bounded(self.bad_count, self.params.max_count);
-                self.good_count = 0;
-                if self.bad_count >= self.params.required_consecutive_bad {
-                    self.is_confident = false;
-                    signal = ConfidenceSignal::Degrade;
-                    self.bad_count = 0;
-                    self.good_count = 0;
-                }
-            } else if c >= self.params.enter_threshold {
-                self.good_count = increment_bounded(self.good_count, self.params.max_count);
-                self.bad_count = 0;
-            }
-            // Values between `exit_threshold` and `enter_threshold` leave
-            // counts unchanged, preventing oscillation.
+        if c >= self.params.enter_threshold {
+            self.good_count = increment_bounded(self.good_count, self.params.max_count);
+            self.bad_count = 0;
+        } else if c <= self.params.exit_threshold {
+            self.bad_count = increment_bounded(self.bad_count, self.params.max_count);
+            self.good_count = 0;
         } else {
-            if c >= self.params.enter_threshold {
-                self.good_count = increment_bounded(self.good_count, self.params.max_count);
-                self.bad_count = 0;
-                if self.good_count >= self.params.required_consecutive_good {
-                    self.is_confident = true;
-                    signal = ConfidenceSignal::Acquire;
-                    self.good_count = 0;
-                    self.bad_count = 0;
-                }
-            } else if c <= self.params.exit_threshold {
-                self.bad_count = increment_bounded(self.bad_count, self.params.max_count);
-                self.good_count = 0;
-            }
-            // Values between `exit_threshold` and `enter_threshold` leave
-            // counts unchanged, preventing oscillation.
+            self.good_count = 0;
+            self.bad_count = 0;
+        }
+        let signal =
+            if !self.is_confident && self.good_count >= self.params.required_consecutive_good {
+                self.is_confident = true;
+                ConfidenceSignal::Acquire
+            } else if self.is_confident && self.bad_count >= self.params.required_consecutive_bad {
+                self.is_confident = false;
+                ConfidenceSignal::Degrade
+            } else {
+                ConfidenceSignal::None
+            };
+        if signal != ConfidenceSignal::None {
+            self.good_count = 0;
+            self.bad_count = 0;
         }
 
         ConfidenceAssessment {

@@ -81,7 +81,14 @@ impl DetailedExpressionFilter {
     fn smooth(&mut self, input: &Arkit52Coefficients, dt_sec: f32) {
         for (channel, slot) in ArkitBlendshape::ALL.into_iter().zip(self.values.iter_mut()) {
             let target = coefficient(channel, input);
-            let alpha = self.params.alpha(*slot, target, dt_sec);
+            let (attack_scale, release_scale) = channel_tau_scales(channel);
+            let tau = if target > *slot {
+                self.params.attack_time_constant_sec * attack_scale
+            } else {
+                self.params.release_time_constant_sec * release_scale
+            }
+            .max(f32::EPSILON);
+            let alpha = super::exponential::time_constant_alpha(tau, dt_sec).clamp(0.0, 1.0);
             *slot = (*slot + alpha * (target - *slot)).clamp(0.0, 1.0);
         }
     }
@@ -93,6 +100,30 @@ impl DetailedExpressionFilter {
     fn coefficients(&self) -> Arkit52Coefficients {
         Arkit52Coefficients::try_from_array(self.values)
             .expect("detailed expression state is clamped to [0, 1]")
+    }
+}
+
+/// Per-group `(attack, release)` time-constant scales relative to the shared
+/// expression filter defaults (`0.03 s` / `0.10 s`):
+/// - Blink: `15 ms` / `35 ms` for crisp blinks and prompt reopening.
+/// - Jaw and mouth: `18 ms` / `45 ms` to preserve speech lip-sync amplitude.
+/// - Eye gaze shapes: `20 ms` / `40 ms` for quick saccade response.
+/// - Brows, cheeks, nose, squint/wide: `66 ms` / `105 ms` to suppress idle jitter.
+fn channel_tau_scales(channel: ArkitBlendshape) -> (f32, f32) {
+    use ArkitBlendshape::*;
+    match channel {
+        EyeBlinkLeft | EyeBlinkRight => (0.50, 0.35),
+        JawForward | JawLeft | JawRight | JawOpen | MouthClose | MouthFunnel | MouthPucker
+        | MouthLeft | MouthRight | MouthSmileLeft | MouthSmileRight | MouthFrownLeft
+        | MouthFrownRight | MouthDimpleLeft | MouthDimpleRight | MouthStretchLeft
+        | MouthStretchRight | MouthRollLower | MouthRollUpper | MouthShrugLower
+        | MouthShrugUpper | MouthPressLeft | MouthPressRight | MouthLowerDownLeft
+        | MouthLowerDownRight | MouthUpperUpLeft | MouthUpperUpRight => (0.60, 0.45),
+        EyeLookDownLeft | EyeLookDownRight | EyeLookInLeft | EyeLookInRight | EyeLookOutLeft
+        | EyeLookOutRight | EyeLookUpLeft | EyeLookUpRight => (0.67, 0.40),
+        BrowDownLeft | BrowDownRight | BrowInnerUp | BrowOuterUpLeft | BrowOuterUpRight
+        | CheekPuff | CheekSquintLeft | CheekSquintRight | EyeSquintLeft | EyeSquintRight
+        | EyeWideLeft | EyeWideRight | NoseSneerLeft | NoseSneerRight | TongueOut => (2.20, 1.05),
     }
 }
 
@@ -192,23 +223,41 @@ mod tests {
         let mut filter = DetailedExpressionFilter::new(params());
         filter.update(&input(0.0, 0.0), MonoTimeNs(FRAME_30FPS_NS));
 
-        let attacked = filter
-            .update(&input(1.0, 0.0), MonoTimeNs(2 * FRAME_30FPS_NS))
-            .get(ArkitBlendshape::JawOpen);
-        let attack_alpha = 1.0 - (-dt_sec / 0.03).exp();
+        let attacked = filter.update(&input(1.0, 0.0), MonoTimeNs(2 * FRAME_30FPS_NS));
+        for channel in [
+            ArkitBlendshape::EyeBlinkLeft,
+            ArkitBlendshape::JawOpen,
+            ArkitBlendshape::BrowInnerUp,
+        ] {
+            let (attack_scale, _) = channel_tau_scales(channel);
+            let attack_alpha = 1.0 - (-dt_sec / (0.03 * attack_scale)).exp();
+            assert!(
+                (attacked.get(channel) - attack_alpha).abs() < 1.0e-6,
+                "{channel:?} attack used the wrong time constant: {}",
+                attacked.get(channel)
+            );
+        }
         assert!(
-            (attacked - attack_alpha).abs() < 1.0e-6,
-            "attack used the wrong time constant: {attacked}"
+            attacked.get(ArkitBlendshape::EyeBlinkLeft) > attacked.get(ArkitBlendshape::JawOpen)
+                && attacked.get(ArkitBlendshape::JawOpen)
+                    > attacked.get(ArkitBlendshape::BrowInnerUp),
+            "blink > mouth > brow attack speed"
         );
 
-        let relaxed = filter
-            .update(&input(0.0, 0.0), MonoTimeNs(3 * FRAME_30FPS_NS))
-            .get(ArkitBlendshape::JawOpen);
-        let expected = attacked * (-dt_sec / 0.10).exp();
-        assert!(
-            (relaxed - expected).abs() < 1.0e-6,
-            "release used the wrong time constant: {relaxed}"
-        );
+        let relaxed = filter.update(&input(0.0, 0.0), MonoTimeNs(3 * FRAME_30FPS_NS));
+        for channel in [
+            ArkitBlendshape::EyeBlinkLeft,
+            ArkitBlendshape::JawOpen,
+            ArkitBlendshape::BrowInnerUp,
+        ] {
+            let (_, release_scale) = channel_tau_scales(channel);
+            let expected = attacked.get(channel) * (-dt_sec / (0.10 * release_scale)).exp();
+            assert!(
+                (relaxed.get(channel) - expected).abs() < 1.0e-6,
+                "{channel:?} release used the wrong time constant: {}",
+                relaxed.get(channel)
+            );
+        }
     }
 
     #[test]

@@ -11,8 +11,8 @@ module confidence {
   action take(op: str, input: str): bool = {
     val high = Set("enter", "aboveEnter").contains(input)
     val low = Set("exit", "belowExit", "invalid").contains(input)
-    val countGood = if (low) 0 else if (high and good < 3) good + 1 else good
-    val countBad = if (high) 0 else if (low and bad < 3) bad + 1 else bad
+    val countGood = if (not(high)) 0 else if (good < 3) good + 1 else good
+    val countBad = if (not(low)) 0 else if (bad < 3) bad + 1 else bad
     val acquire = op == "new" and not(confident) and countGood >= 2
     val degrade = op == "new" and confident and countBad >= 3
     val clear = op == "reset" or acquire or degrade
@@ -35,10 +35,10 @@ module confidence {
     signal != "None" implies (event == "new" and good == 0 and bad == 0),
   }
   run hysteresisTest = init.then(take("new", "enter")).then(take("held", "enter"))
-    .then(take("new", "belowEnter")).expect(good == 1 and not(confident))
-    .then(take("new", "aboveEnter")).expect(signal == "Acquire")
+    .then(take("new", "belowEnter")).expect(good == 0 and not(confident))
+    .then(take("new", "aboveEnter")).expect(signal == "None").then(take("new","enter")).expect(signal == "Acquire")
     .then(take("new", "exit")).then(take("held", "exit")).then(take("new", "aboveExit"))
-    .then(take("new", "invalid")).then(take("new", "belowExit")).expect(signal == "Degrade")
+    .then(take("new", "invalid")).then(take("new", "belowExit")).expect(signal == "None").then(take("new","exit")).expect(signal == "Degrade")
   run saturationTest = init.then(take("new", "exit")).then(take("new", "exit"))
     .then(take("new", "exit")).then(take("new", "exit")).expect(bad == 3)
 }

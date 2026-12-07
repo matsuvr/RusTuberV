@@ -495,6 +495,7 @@ pub(crate) fn normalized_legacy_spring_bone(
                             group,
                             if group.get("stiffiness").is_some() { "stiffiness" } else { "stiffness" },
                         )?),
+                        extensions: Default::default(),
                     }) })
                     .collect::<AppResult<Vec<_>>>()?;
                 springs.push((path_index, Spring {

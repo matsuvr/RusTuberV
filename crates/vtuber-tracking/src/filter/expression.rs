@@ -290,17 +290,6 @@ pub struct ExpressionFilterParams {
 }
 
 impl ExpressionFilterParams {
-    /// Shared attack/release response for standard and ARKit expression channels.
-    pub(super) fn alpha(&self, current: f32, target: f32, dt_sec: f32) -> f32 {
-        let tau = if target > current {
-            self.attack_time_constant_sec
-        } else {
-            self.release_time_constant_sec
-        }
-        .max(f32::EPSILON);
-        super::exponential::time_constant_alpha(tau, dt_sec).clamp(0.0, 1.0)
-    }
-
     /// Returns parameters with the given attack/release time constants and
     /// otherwise default values.
     #[must_use]
@@ -473,14 +462,16 @@ impl ExpressionFilter {
         ]
         .map(|(state, calibration, policy, own, opposite)| {
             let target = calibration.normalize(resolve_raw(own, opposite, policy));
-            state.update(target, now, &self.params)
+            state.update_scaled(target, now, &self.params, 0.50, 0.35)
         });
         let effective_mouth = resolve_mouth(raw_mouth, self.params.missing_policy.mouth);
 
         let target_mouth_norm = self.calibration.mouth.normalize(effective_mouth);
         let target_mouth = apply_dead_zone(target_mouth_norm, self.params.mouth_dead_zone);
 
-        let aa = self.mouth.update(target_mouth, now, &self.params);
+        let aa = self
+            .mouth
+            .update_scaled(target_mouth, now, &self.params, 0.60, 0.45);
 
         ExpressionCoefficients {
             blink_left,
@@ -522,7 +513,14 @@ fn apply_dead_zone(value: f32, dead_zone: f32) -> f32 {
 }
 
 impl ChannelState {
-    fn update(&mut self, target: f32, now: MonoTimeNs, params: &ExpressionFilterParams) -> f32 {
+    fn update_scaled(
+        &mut self,
+        target: f32,
+        now: MonoTimeNs,
+        params: &ExpressionFilterParams,
+        attack_scale: f32,
+        release_scale: f32,
+    ) -> f32 {
         let target = target.clamp(0.0, 1.0);
 
         let Some(last_time) = self.last_time else {
@@ -545,7 +543,13 @@ impl ChannelState {
             return self.value;
         }
 
-        let alpha = params.alpha(self.value, target, dt_sec);
+        let tau = if target > self.value {
+            params.attack_time_constant_sec * attack_scale
+        } else {
+            params.release_time_constant_sec * release_scale
+        }
+        .max(f32::EPSILON);
+        let alpha = super::exponential::time_constant_alpha(tau, dt_sec).clamp(0.0, 1.0);
 
         self.value = (self.value + alpha * (target - self.value)).clamp(0.0, 1.0);
         self.last_time = Some(now);

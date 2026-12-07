@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
 use bevy::prelude::*;
+use sha2::{Digest, Sha256};
 use vtuber_avatar::{AvatarAssetId, LoadImportedAvatarRequest};
 
 use crate::import::{self, ImportedModel, ModelImportError};
@@ -13,7 +14,10 @@ use crate::orchestrator::{Orchestrator, OrchestratorError, PendingLoadRequest};
 #[derive(Debug)]
 pub(crate) enum AvatarFileWork {
     Review(PathBuf),
-    Import(PathBuf),
+    Import {
+        path: PathBuf,
+        reviewed_id: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -25,6 +29,7 @@ pub(crate) enum AvatarFileResult {
     Review {
         path: PathBuf,
         review: VrmLicenseReview,
+        source_id: String,
     },
     Load(LoadImportedAvatarRequest, ImportedModel),
 }
@@ -128,15 +133,24 @@ fn perform_work(
 ) -> Result<AvatarFileResult, OrchestratorError> {
     let model = match work {
         Work::File(AvatarFileWork::Review(path)) => {
-            let review = read_reviewable_bytes(&path)
-                .and_then(|bytes| license_review::extract_vrm_license_review(&path, &bytes))
+            let bytes = read_reviewable_bytes(&path)
                 .map_err(|error| OrchestratorError::LicenseReviewFailed(error.to_string()))?;
-            return Ok(AvatarFileResult::Review { path, review });
+            let review = license_review::extract_vrm_license_review(&path, &bytes)
+                .map_err(|error| OrchestratorError::LicenseReviewFailed(error.to_string()))?;
+            let source_id = hex::encode(Sha256::digest(&bytes));
+            return Ok(AvatarFileResult::Review {
+                path,
+                review,
+                source_id,
+            });
         }
-        Work::File(AvatarFileWork::Import(path)) => {
-            import::import_vrm(&path, asset_root, import::DEFAULT_SIZE_LIMIT)
-                .map_err(|error| OrchestratorError::ImportFailed(format_import_error(&error)))?
-        }
+        Work::File(AvatarFileWork::Import { path, reviewed_id }) => import::import_vrm_with_review(
+            &path,
+            asset_root,
+            import::DEFAULT_SIZE_LIMIT,
+            reviewed_id.as_deref(),
+        )
+        .map_err(|error| OrchestratorError::ImportFailed(format_import_error(&error)))?,
         Work::Load(model) => model,
     };
     let (request, submitted) = prepare_avatar_load(PendingLoadRequest { request_id, model })?;
@@ -186,6 +200,7 @@ pub(crate) fn prepare_avatar_load(
 /// Format an import error for user display.
 pub(crate) fn format_import_error(error: &ModelImportError) -> String {
     match error {
+        ModelImportError::ReviewedFileChanged => error.to_string(),
         ModelImportError::InvalidExtension => "File must have .vrm extension".to_string(),
         ModelImportError::NotRegularFile => "Not a regular file".to_string(),
         ModelImportError::SizeExceeded { size, limit } => {

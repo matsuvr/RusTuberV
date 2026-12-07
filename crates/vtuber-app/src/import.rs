@@ -69,6 +69,9 @@ pub enum ModelImportError {
         /// Immutable hard cap.
         hard_cap: u64,
     },
+    /// The selected file changed after its terms were displayed.
+    #[error("The VRM file changed. Select it again to review its current terms.")]
+    ReviewedFileChanged,
     /// GLB parse failure.
     #[error("MODEL_FILE_INVALID: failed to parse GLB: {0}")]
     GlbParse(String),
@@ -177,6 +180,7 @@ impl ModelImportError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Io(_) => "MODEL_IO_ERROR",
+            Self::ReviewedFileChanged => "MODEL_REVIEWED_FILE_CHANGED",
             Self::InvalidExtension
             | Self::NotRegularFile
             | Self::SizeExceeded { .. }
@@ -304,6 +308,15 @@ pub fn import_vrm<P: AsRef<Path>, Q: AsRef<Path>>(
     asset_root: Q,
     size_limit: u64,
 ) -> Result<ImportedModel, ModelImportError> {
+    import_vrm_with_review(source.as_ref(), asset_root.as_ref(), size_limit, None)
+}
+
+pub(crate) fn import_vrm_with_review(
+    source: &Path,
+    asset_root: &Path,
+    size_limit: u64,
+    reviewed_id: Option<&str>,
+) -> Result<ImportedModel, ModelImportError> {
     if size_limit > HARD_SIZE_CAP {
         return Err(ModelImportError::LimitExceedsHardCap {
             limit: size_limit,
@@ -311,7 +324,6 @@ pub fn import_vrm<P: AsRef<Path>, Q: AsRef<Path>>(
         });
     }
 
-    let source = source.as_ref();
     if !source
         .extension()
         .and_then(|e| e.to_str())
@@ -333,10 +345,13 @@ pub fn import_vrm<P: AsRef<Path>, Q: AsRef<Path>>(
 
     let source_bytes = fs::read(source)?;
     let id = hex::encode(Sha256::digest(&source_bytes));
+    if reviewed_id.is_some_and(|reviewed| reviewed != id) {
+        return Err(ModelImportError::ReviewedFileChanged);
+    }
     let (summary, runtime_bytes) = inspection::prepare_and_inspect_vrm(source, &source_bytes)?;
     let stored_bytes = runtime::finish_runtime_bytes(runtime_bytes)?;
 
-    let dest_dir = asset_root.as_ref().join("avatars").join(&id);
+    let dest_dir = asset_root.join("avatars").join(&id);
     fs::create_dir_all(&dest_dir)?;
     let dest_model = dest_dir.join("model.vrm");
     let meta_path = dest_dir.join("import.toml");

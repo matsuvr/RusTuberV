@@ -15,6 +15,7 @@ use crate::preview::PreviewState;
 use crate::settings::AppSettings;
 use crate::ui_model::{UiViewModel, map_avatar_lifecycle_state};
 use bevy::prelude::*;
+use sha2::{Digest, Sha256};
 use vtuber_avatar::{
     ArmPoseOverrideStore, ArmPoseProfileChange, ArmPoseProfileOverride, AvatarAssetId,
     AvatarLifecycle, AvatarMotionMirror,
@@ -47,6 +48,16 @@ fn quint_camera_selection() {
                 "first" => orch.process_action(&UiAction::SelectCamera { index: 0 }),
                 "second" => orch.process_action(&UiAction::SelectCamera { index: 1 }),
                 "invalid" => orch.process_action(&UiAction::SelectCamera { index: 2 }),
+                "stopAccepted" => orch.set_capture_ack(true),
+                "backOff" | "inferenceStartError" => {
+                    let error = if row["event"] == "backOff" {
+                        OrchestratorError::CameraFailed("back-off".into())
+                    } else {
+                        OrchestratorError::InferenceFailed("start failed".into())
+                    };
+                    orch.set_pipeline_state(PipelineState::Failed);
+                    orch.set_last_error(Some(error));
+                }
                 "cameraError" => orch.fail_camera("offline".into()),
                 "inferenceError" => orch.fail_inference("lost worker".into()),
                 "auto" => orch.maybe_auto_start_tracking(),
@@ -66,7 +77,17 @@ fn quint_camera_selection() {
                     orch.complete_capture_stop();
                     orch.set_capture_ack(true);
                 }
-                "retry" => orch.process_action(&UiAction::RetryAfterError),
+                "retry" => {
+                    let had_inference_error = matches!(
+                        orch.last_error(),
+                        Some(OrchestratorError::InferenceFailed(_))
+                    );
+                    orch.process_action(&UiAction::RetryAfterError);
+                    assert_eq!(
+                        orch.take_inference_retry_request(),
+                        had_inference_error && row["phase"] == "Starting"
+                    );
+                }
                 other => panic!("{other}"),
             }
             assert_eq!(
@@ -182,7 +203,7 @@ fn import_two_distinct_models(dir: &tempfile::TempDir) -> (ImportedModel, Import
 fn import_model(app: &mut App, model: &ImportedModel) {
     app.world_mut()
         .resource_mut::<Orchestrator>()
-        .import_avatar(&model.original_path);
+        .import_avatar(model.original_path.clone(), None);
     wait_for_avatar_preparation(app);
     app.update();
 }
@@ -246,7 +267,7 @@ fn rejected_switch_keeps_model(binding: bool) {
         .get_cursor_current();
     app.world_mut()
         .resource_mut::<Orchestrator>()
-        .import_avatar(&b.original_path);
+        .import_avatar(b.original_path.clone(), None);
     let request_id = app
         .world()
         .resource::<Orchestrator>()
@@ -285,7 +306,7 @@ fn accepted_switch_replaces_the_model() {
         .unwrap();
     app.world_mut()
         .resource_mut::<Orchestrator>()
-        .import_avatar(&b.original_path);
+        .import_avatar(b.original_path.clone(), None);
     assert_selected_model(&app, &a);
     wait_for_avatar_preparation(&mut app);
     assert_selected_model(&app, &a);
@@ -1316,7 +1337,14 @@ fn complete_review(orch: &mut Orchestrator) {
     .to_vec()
     .unwrap();
     let review = crate::license_review::extract_vrm_license_review(&path, &glb).unwrap();
-    orch.complete_avatar_work(request_id, Ok(AvatarFileResult::Review { path, review }));
+    orch.complete_avatar_work(
+        request_id,
+        Ok(AvatarFileResult::Review {
+            path,
+            review,
+            source_id: hex::encode(Sha256::digest(&glb)),
+        }),
+    );
 }
 
 #[test]
@@ -1376,6 +1404,7 @@ fn cancelling_a_review_ignores_its_late_completion() {
         request_id,
         Ok(AvatarFileResult::Review {
             path: pending.path,
+            source_id: pending.source_id,
             review: pending.review,
         }),
     );
@@ -1390,7 +1419,14 @@ fn complete_review_value(orch: &mut Orchestrator, request_id: u64) {
             .to_vec()
             .unwrap();
     let review = crate::license_review::extract_vrm_license_review(&path, &bytes).unwrap();
-    orch.complete_avatar_work(request_id, Ok(AvatarFileResult::Review { path, review }));
+    orch.complete_avatar_work(
+        request_id,
+        Ok(AvatarFileResult::Review {
+            path,
+            review,
+            source_id: hex::encode(Sha256::digest(&bytes)),
+        }),
+    );
 }
 
 #[test]
@@ -1398,29 +1434,76 @@ fn complete_review_value(orch: &mut Orchestrator, request_id: u64) {
 fn quint_review() {
     use crate::quint_replay::{number, traces};
     traces("review", |states| {
-        let mut orch = Orchestrator::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path_a = dir.path().join("A.vrm");
+        let path_b = dir.path().join("B.vrm");
+        let bytes = std::fs::read(write_review_fixture(&dir)).unwrap();
+        let marker = bytes
+            .windows(14)
+            .position(|w| w == b"Review Fixture")
+            .unwrap();
+        let versions = [b'A', b'X', b'B'].map(|name| {
+            let mut bytes = bytes.clone();
+            bytes[marker] = name;
+            bytes
+        });
+        let ids = versions
+            .each_ref()
+            .map(|bytes| hex::encode(Sha256::digest(bytes)));
+        let mut a_version = 0;
+        std::fs::write(&path_a, &versions[a_version]).unwrap();
+        std::fs::write(&path_b, &versions[2]).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Orchestrator::new(dir.path().join("managed")))
+            .init_resource::<AvatarIoRuntime>()
+            .add_systems(Update, prepare_avatar_io_system);
         let mut stale_id = 0;
         for row in states {
             let event = row["event"].as_str().unwrap();
+            let mut orch = app.world_mut().resource_mut::<Orchestrator>();
             if matches!(event, "chooseA" | "chooseB" | "cancel" | "unload") {
                 stale_id = orch.active_request_id.unwrap_or(stale_id);
             }
             match event {
                 "chooseA" | "chooseB" => {
-                    let path = PathBuf::from(if event == "chooseA" { "A.vrm" } else { "B.vrm" });
+                    let path = if event == "chooseA" {
+                        path_a.clone()
+                    } else {
+                        path_b.clone()
+                    };
                     orch.process_action(&UiAction::RequestAvatarImportReview { path });
                 }
                 "complete" | "error"
                     if matches!(orch.pending_file_work, Some((_, AvatarFileWork::Review(_)))) =>
                 {
                     if event == "complete" {
-                        complete_review(&mut orch);
+                        wait_for_avatar_preparation(&mut app);
                     } else {
                         let (id, _) = orch.pending_file_work.take().unwrap();
                         orch.complete_avatar_work(
                             id,
                             Err(OrchestratorError::LicenseReviewFailed("unreadable".into())),
                         );
+                    }
+                }
+                "editA" => {
+                    a_version = 1 - a_version;
+                    std::fs::write(&path_a, &versions[a_version]).unwrap();
+                }
+                "readImport"
+                    if matches!(
+                        orch.pending_file_work,
+                        Some((_, AvatarFileWork::Import { .. }))
+                    ) =>
+                {
+                    wait_for_avatar_preparation(&mut app);
+                    if row["phase"] == "Failed" {
+                        let orch = app.world().resource::<Orchestrator>();
+                        assert!(
+                            matches!(orch.last_error(), Some(OrchestratorError::ImportFailed(detail))
+                            if detail == &ModelImportError::ReviewedFileChanged.to_string())
+                        );
+                        assert!(orch.prepared_load.is_none());
                     }
                 }
                 "stale" => complete_review_value(&mut orch, stale_id),
@@ -1432,9 +1515,10 @@ fn quint_review() {
                 "confirm" => orch.process_action(&UiAction::AcceptAvatarImportReview),
                 "cancel" => orch.process_action(&UiAction::CancelAvatarImportReview),
                 "unload" => orch.process_action(&UiAction::UnloadAvatar),
-                "init" | "complete" | "error" => {}
+                "init" | "complete" | "readImport" | "error" => {}
                 other => panic!("unknown review event {other}"),
             }
+            let orch = app.world().resource::<Orchestrator>();
             let (phase, path) = match (
                 &orch.pending_file_work,
                 &orch.pending_avatar_import,
@@ -1443,12 +1527,28 @@ fn quint_review() {
                 (Some((_, AvatarFileWork::Review(path))), None, ImportState::InProgress) => {
                     ("Reading", Some(path))
                 }
-                (Some((_, AvatarFileWork::Import(path))), None, ImportState::InProgress) => {
+                (
+                    Some((
+                        _,
+                        AvatarFileWork::Import {
+                            path,
+                            reviewed_id: Some(id),
+                        },
+                    )),
+                    None,
+                    ImportState::InProgress,
+                ) => {
+                    assert_eq!(id, &ids[number(&row["reviewed"]) as usize - 1]);
                     ("Importing", Some(path))
                 }
                 (None, Some(pending), ImportState::Idle) => ("Review", Some(&pending.path)),
                 (None, None, ImportState::Failed(_)) => ("Failed", None),
                 (None, None, ImportState::Idle) => ("Idle", None),
+                (None, None, ImportState::Success) => {
+                    let (_, model) = orch.prepared_load.as_ref().unwrap();
+                    assert_eq!(model.id, ids[number(&row["imported"]) as usize - 1]);
+                    ("Loaded", Some(&model.original_path))
+                }
                 other => panic!("inconsistent review state {other:?}"),
             };
             assert_eq!(row["phase"], phase);
@@ -1461,11 +1561,11 @@ fn quint_review() {
             if let Some(path) = path {
                 assert_eq!(
                     path,
-                    Path::new(if number(&row["file"]) == 1 {
-                        "A.vrm"
+                    if number(&row["file"]) == 1 {
+                        &path_a
                     } else {
-                        "B.vrm"
-                    })
+                        &path_b
+                    }
                 );
             }
         }
@@ -1500,7 +1600,13 @@ fn review_request_holds_the_model_until_explicit_acceptance() {
     assert!(orch.pending_avatar_import.is_none());
     assert!(matches!(
         orch.pending_file_work,
-        Some((_, AvatarFileWork::Import(_)))
+        Some((
+            _,
+            AvatarFileWork::Import {
+                reviewed_id: Some(_),
+                ..
+            }
+        ))
     ));
 }
 

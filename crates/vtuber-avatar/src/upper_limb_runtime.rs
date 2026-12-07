@@ -1048,6 +1048,86 @@ mod tests {
         ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmTrackingTarget, ArmTrackingTargets,
     };
 
+    #[test]
+    #[ignore = "generated Quint ITF traces"]
+    fn quint_arm_admission() {
+        use crate::quint_tests::replay::{number, traces};
+        use crate::upper_limb::tests::state as pose;
+        let chain = crate::upper_limb::tests::chain(crate::ArmSide::Left);
+        let tolerance = 64.0 * f32::EPSILON * chain.rest.total_arm_length;
+        let problem = crate::upper_limb_solver::Problem {
+            chains: [Some(&chain), None],
+            goals: [None, None],
+            geometry: &Default::default(),
+            body: &Default::default(),
+            body_curve: None,
+            tolerance,
+        };
+        let mut eval = problem.kinematics([None, None]).unwrap();
+        let contact_limit = chain.rest.total_arm_length * 0.002 - tolerance;
+        let boundary = |threshold: f32, side: i64| match side {
+            -1 => threshold.next_down(),
+            0 => threshold,
+            1 => threshold.next_up(),
+            _ => unreachable!(),
+        };
+        let physical_pose = |id, outside| {
+            let elbow = if id == 1 { 0.5 } else { 1.0 };
+            if outside {
+                pose(2.2, std::f32::consts::FRAC_PI_2, -0.8, elbow)
+            } else {
+                pose(0.0, 0.17, 0.0, elbow)
+            }
+        };
+        traces("arm_admission", |states| {
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            let mut state = UpperLimbState::default();
+            let mut targets = DynamicArmTargets::default();
+            for row in states {
+                eval.clearance = boundary(contact_limit, number(&row["clearance"]));
+                eval.joint_margin = boundary(0.0, number(&row["joint"]));
+                assert_eq!(row["admitted"], problem.feasible(&eval));
+
+                // The renderer receives the planner's contact decision and actual joints.
+                // Use two elbow angles so a rejected replacement is visible in the bone output.
+                let outside = number(&row["joint"]) < 0;
+                let joints = physical_pose(number(&row["candidate"]), outside);
+                assert_eq!(joints.forward(&chain).unwrap().joint_margin < 0.0, outside);
+                state.path.current = [Some(joints), None];
+                let contact_status = if number(&row["clearance"]) < 0 {
+                    SolveStatus::BlockedPath
+                } else {
+                    SolveStatus::Feasible {
+                        residual: 0.0,
+                        converged: true,
+                    }
+                };
+                let result = apply_arm_targets(
+                    &mut world.commands(),
+                    root,
+                    crate::AvatarGeneration(1),
+                    problem.chains,
+                    &problem,
+                    &mut state,
+                    &mut targets,
+                    contact_status,
+                    0.0,
+                );
+                assert_eq!(
+                    row["admitted"],
+                    matches!(result, SolveStatus::Feasible { .. })
+                );
+                let displayed = number(&row["displayed"]);
+                let expected = (displayed != 0).then(|| {
+                    let joints = physical_pose(displayed, false);
+                    joints.display_pose(&chain, joints.forward(&chain).unwrap().resolved)
+                });
+                assert_eq!(targets.left, expected);
+            }
+        });
+    }
+
     pub(super) fn update_after_worker(app: &mut App) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while app
@@ -1755,5 +1835,78 @@ mod tests {
                 .targets,
             frame.targets
         );
+    }
+
+    #[test]
+    fn head_collider_and_neck_display_the_admitted_body_pose() {
+        use crate::collision::{CapsuleCollider, CollisionGeometry, Region};
+        let (mut app, root, left, right) = rig();
+        let mut spawn = |parent, offset: Vec3| {
+            let local = Transform::from_translation(offset);
+            let parent_global = *app.world().get::<GlobalTransform>(parent).unwrap();
+            let global = parent_global.mul_transform(local);
+            app.world_mut()
+                .spawn((
+                    local,
+                    global,
+                    RestTransform(local),
+                    RestGlobalTransform(global),
+                    ChildOf(parent),
+                ))
+                .id()
+        };
+        let chest = spawn(root, Vec3::Y * 1.2);
+        let neck = spawn(chest, Vec3::Y * 0.25);
+        let head = spawn(neck, Vec3::Y * 0.15);
+        {
+            let mut binding = app.world_mut().get_mut::<AvatarBinding>(root).unwrap();
+            binding.chest = Some(chest);
+            binding.neck = Some(neck);
+            binding.head = head;
+        }
+        let mut capsules = vec![
+            CapsuleCollider {
+                bone: chest,
+                region: Region::Torso,
+                endpoints: [Vec3::Y, Vec3::Y * 1.4],
+                radius: 0.10,
+            },
+            CapsuleCollider {
+                bone: head,
+                region: Region::Head,
+                endpoints: [Vec3::Y * 1.7; 2],
+                radius: 0.11,
+            },
+        ];
+        for chain in [left, right] {
+            capsules.push(CapsuleCollider {
+                bone: chain.lower_arm,
+                region: Region::Forearm(chain.side),
+                endpoints: [chain.rest.elbow.position, chain.rest.wrist.position],
+                radius: 0.03,
+            });
+        }
+        app.world_mut().get_mut::<AvatarCollision>(root).unwrap().0 =
+            Ok(std::sync::Arc::new(CollisionGeometry::new(capsules, &[])));
+
+        update_after_worker(&mut app);
+        update_after_worker(&mut app);
+        {
+            let state = app.world().resource::<UpperLimbState>();
+            assert!(state.owns_bone(chest));
+            assert!(state.owns_bone(neck));
+            assert!(state.owns_bone(head));
+        }
+
+        let live_neck = Quat::from_rotation_y(0.18);
+        let live_head = Quat::from_rotation_z(-0.25);
+        app.world_mut().get_mut::<Transform>(neck).unwrap().rotation = live_neck;
+        app.world_mut().get_mut::<Transform>(head).unwrap().rotation = live_head;
+        app.update();
+
+        let path = &app.world().resource::<UpperLimbState>().path;
+        for (bone, admitted) in path.body.as_ref().unwrap().locals() {
+            assert_eq!(*app.world().get::<Transform>(bone).unwrap(), admitted);
+        }
     }
 }
