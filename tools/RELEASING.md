@@ -23,6 +23,16 @@ BUILD-INFO.txtにはビルド時のコミット、未コミット変更の有無
 ビルド完了時刻と同梱実行ファイルのSHA-256を記録する。
 同名の出力フォルダーがある場合は停止するため、既存配布物を上書きしない。
 
+GitHub Releases用のインストーラーを作る場合はNSIS 3を用意し、`-Installer` を指定する。
+NSISを標準の場所にインストールしていない場合は `-MakeNsis` で `makensis.exe` のパスを指定する。
+
+```powershell
+.\tools\package-windows.ps1 -Version 0.2.7 -Installer
+```
+
+`release/win-RusTuberV-0.2.7-x64-setup.exe` と対応する `.sha256` を公開する。
+インストーラーは現在のユーザー用にセットアップし、スタートメニューに「RusTuberV」を追加する。
+
 ## Apple Silicon Mac
 
 v0.1.0の公開ZIPを2026-10-14に取得し、GitHubの公開SHA-256

@@ -1,15 +1,25 @@
 # Build and package the default-feature Windows x64 executable in one invocation.
 param(
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version = '0.2.3',
     [string]$NdiSdk = 'C:\Program Files\NDI\NDI 6 SDK',
-    [string]$MsysRoot = 'C:\msys64'
+    [string]$MsysRoot = 'C:\msys64',
+    [switch]$Installer,
+    [string]$MakeNsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
 $package = Join-Path $root "release/win-RusTuberV-$Version-x64"
 $inputs = Join-Path $root 'release/inputs'
+$artifact = if ($Installer) { "$package-setup.exe" } else { "$package.zip" }
 if (Test-Path -LiteralPath $package) { throw "Package already exists: $package" }
+if ((Test-Path -LiteralPath $artifact) -or (Test-Path -LiteralPath "$artifact.sha256")) {
+    throw "Release artifact already exists: $artifact"
+}
+if ($Installer) {
+    $MakeNsis = (Get-Command -Name $MakeNsis -CommandType Application -ErrorAction Stop).Source
+}
 
 # Capture provenance for the build we actually package, never a pre-existing exe.
 $sourceCommit = git rev-parse HEAD
@@ -21,7 +31,7 @@ $compiler = & (Join-Path $MsysRoot 'clang64/bin/rustc.exe') -V
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read compiler version' }
 $env:NDI_SDK_DIR = $NdiSdk
 $env:NDI_RUNTIME_DLL = Join-Path $NdiSdk 'Bin/x64/Processing.NDI.Lib.x64.dll'
-& "$PSScriptRoot/cargo-windows.ps1" -MsysRoot $MsysRoot -CargoArguments @('build', '--release', '--locked', '-p', 'vtuber-desktop', '-j', '1')
+& "$PSScriptRoot/cargo-windows.ps1" -MsysRoot $MsysRoot -CargoArguments @('build', '--quiet', '--release', '--locked', '-p', 'vtuber-desktop', '-j', '1')
 $builtAt = [DateTime]::UtcNow.ToString('o')
 $executable = Join-Path $root 'target/llvm/x86_64-pc-windows-gnullvm/release/RusTuberV.exe'
 New-Item -ItemType Directory -Path "$package/assets/models", "$package/licenses", $inputs -Force | Out-Null
@@ -60,7 +70,7 @@ try {
     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('mediapipe-0.10.35.dist-info/licenses/LICENSE'), "$package/licenses/MediaPipe-LICENSE.txt")
 } finally { $archive.Dispose() }
 
-@'
+$readme = @'
 RusTuberV for Windows (x64)
 
 日本語: ZIPを「すべて展開」して、RusTuberV.exeをダブルクリックします。
@@ -88,7 +98,12 @@ Read RUNTIME-TERMS.txt before using the bundled proprietary runtimes.
 Application source: MIT (LICENSE). Other components: THIRD_PARTY_NOTICES.md
 and licenses/. NDI SDK terms: NDI_SDK_LICENSE_AGREEMENT.pdf.
 NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video
-'@ | Set-Content -LiteralPath "$package/README.txt" -Encoding UTF8
+'@
+if ($Installer) {
+    $readme = $readme.Replace('ZIPを「すべて展開」して、RusTuberV.exeをダブルクリックします。', 'インストール後、スタートメニューから「RusTuberV」を開きます。')
+    $readme = $readme.Replace('Extract the entire ZIP and double-click RusTuberV.exe.', 'After installation, open RusTuberV from the Start menu.')
+}
+$readme | Set-Content -LiteralPath "$package/README.txt" -Encoding UTF8
 
 $executableHash = (Get-FileHash -LiteralPath "$package/RusTuberV.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
 $ndiVersion = (Get-Item -LiteralPath "$package/Processing.NDI.Lib.x64.dll").VersionInfo.FileVersion
@@ -107,12 +122,27 @@ mediapipe_wheel_url=$wheelUrl
 mediapipe_wheel_sha256=$wheelHash
 "@ | Set-Content -LiteralPath "$package/BUILD-INFO.txt" -Encoding UTF8
 
-Get-ChildItem -LiteralPath $package -File -Recurse -Exclude SHA256SUMS.txt | Sort-Object FullName | ForEach-Object {
+$files = Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName
+$files | ForEach-Object {
     $relative = $_.FullName.Substring($package.Length + 1).Replace('\', '/')
     "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
 } | Set-Content -LiteralPath "$package/SHA256SUMS.txt" -Encoding ASCII
-$zip = "$package.zip"
-Compress-Archive -LiteralPath $package -DestinationPath $zip
-"{0}  {1}" -f (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $zip -Leaf) |
-    Set-Content -LiteralPath "$zip.sha256" -Encoding ASCII
-Write-Output "Created $zip"
+if ($Installer) {
+    # List packaged files explicitly so uninstall leaves user-added files alone.
+    $remove = Join-Path $inputs "uninstall-$Version.nsh"
+    $commands = $files | ForEach-Object {
+        'Delete "$INSTDIR\{0}"' -f $_.FullName.Substring($package.Length + 1).Replace('$', '$$')
+    }
+    $directories = Get-ChildItem -LiteralPath $package -Directory -Recurse | Sort-Object FullName -Descending
+    $commands += $directories | ForEach-Object {
+        'RMDir "$INSTDIR\{0}"' -f $_.FullName.Substring($package.Length + 1).Replace('$', '$$')
+    }
+    $commands | Set-Content -LiteralPath $remove -Encoding UTF8BOM
+    & $MakeNsis /V2 /WX "/DVERSION=$Version" "/DPACKAGE=$package" "/DOUTPUT=$artifact" "/DREMOVE_LIST=$remove" "$PSScriptRoot/windows-installer.nsi"
+    if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
+} else {
+    Compress-Archive -LiteralPath $package -DestinationPath $artifact
+}
+"{0}  {1}" -f (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $artifact -Leaf) |
+    Set-Content -LiteralPath "$artifact.sha256" -Encoding ASCII
+Write-Output "Created $artifact"
