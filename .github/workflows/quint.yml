@@ -51,13 +51,16 @@ jobs:
       - name: Exercise camera workers and final tracking and bone output
         shell: pwsh
         run: |
-          ./tools/cargo-windows.ps1 -MsysRoot '${{ steps.msys2.outputs.msys2-location }}' -CargoArguments @('test', '--locked', '-p', 'vtuber-camera', '--lib', '-j', '1')
-          ./tools/cargo-windows.ps1 -MsysRoot '${{ steps.msys2.outputs.msys2-location }}' -CargoArguments @('test', '--locked', '-p', 'vtuber-tracking', '-p', 'vtuber-avatar', '--lib', '-j', '1')
+          ./tools/cargo-windows.ps1 -MsysRoot '${{ steps.msys2.outputs.msys2-location }}' -CargoArguments @('test', '--quiet', '--locked', '-p', 'vtuber-camera', '--lib', '-j', '1')
+          ./tools/cargo-windows.ps1 -MsysRoot '${{ steps.msys2.outputs.msys2-location }}' -CargoArguments @('test', '--quiet', '--locked', '-p', 'vtuber-tracking', '-p', 'vtuber-avatar', '--lib', '-j', '1')
       - name: Keep replay traces on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: quint-traces
-          path: target/quint/*/*/*.json
+          path: |
+            target/quint/*/*/*.json
+            target/quint/*/*/*.log
+            target/quint/*/replay.log
           if-no-files-found: ignore
           retention-days: 7

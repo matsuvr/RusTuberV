@@ -199,7 +199,7 @@ mod tests {
     #[test]
     #[ignore = "generated Quint ITF traces"]
     #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
-    fn quint_roi() {
+    fn quint_inference() {
         use crate::quint_replay::{number, traces};
         traces("inference", |states| {
             let mut pipeline = Pipeline::new(&settings(3));

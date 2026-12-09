@@ -1477,7 +1477,7 @@ mod tests {
 
     #[test]
     #[ignore = "generated Quint ITF traces"]
-    fn quint_reconnect() {
+    fn quint_capture() {
         use crate::quint_replay::{number, traces};
         let deadline = Instant::now();
         traces("capture", |states| {
