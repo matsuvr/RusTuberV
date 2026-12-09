@@ -1212,7 +1212,6 @@ mod tests {
             visibility: Some(1.0),
             presence: Some(1.0),
         };
-        let mut state = ArmTrackingState::new();
         let profile = ArmTrackingProfile::default();
         for reflected in [false, true] {
             let sign = if reflected { -1.0 } else { 1.0 };
@@ -1283,31 +1282,50 @@ mod tests {
                     handedness_score: None,
                 }),
             };
-            state.reset();
-            let mut control = None;
-            for seq in 1..=90 {
-                let now = MonoTimeNs(seq * 33_333_333);
-                let frame = PoseArmFrame {
-                    source_seq: FrameSeq(seq),
-                    captured_at: now,
-                    inference_finished_at: now,
-                    trace: None,
-                    observation: Some(PoseArmObservation {
-                        hips: None,
-                        left: arm,
-                        right: arm,
-                    }),
-                };
-                (state, control) = step_arm_tracking(&state, Some(&frame), now, &profile);
-            }
-            let targets = control.unwrap().targets;
-            let target = if reflected {
-                targets.right
-            } else {
-                targets.left
-            }
-            .unwrap();
-            let pose = observed_finger_deltas(&chain, target.fingers.unwrap(), 1.0, 0.0).unwrap();
+            let track = |arm: ArmLandmarks| {
+                let mut state = ArmTrackingState::new();
+                let mut control = None;
+                for seq in 1..=90 {
+                    let now = MonoTimeNs(seq * 33_333_333);
+                    let frame = PoseArmFrame {
+                        source_seq: FrameSeq(seq),
+                        captured_at: now,
+                        inference_finished_at: now,
+                        trace: None,
+                        observation: Some(PoseArmObservation {
+                            hips: None,
+                            left: arm,
+                            right: arm,
+                        }),
+                    };
+                    (state, control) = step_arm_tracking(&state, Some(&frame), now, &profile);
+                }
+                let targets = control.unwrap().targets;
+                let target = if reflected {
+                    targets.right
+                } else {
+                    targets.left
+                }
+                .unwrap();
+                observed_finger_deltas(&chain, target.fingers.unwrap(), 1.0, 0.0).unwrap()
+            };
+            let pose = track(arm);
+            // Cold acquisition with a collapsed thumb must still drive the four
+            // fingers to the same final bone rotations on either mirrored rig.
+            let mut partial = arm;
+            let points = &mut partial.hand.as_mut().unwrap().landmarks;
+            points[4] = points[3];
+            let partial_pose = track(partial);
+            assert_eq!(
+                [
+                    partial_pose.index,
+                    partial_pose.middle,
+                    partial_pose.ring,
+                    partial_pose.little
+                ],
+                [pose.index, pose.middle, pose.ring, pose.little],
+            );
+            assert_eq!(partial_pose.thumb.metacarpal.unwrap().delta, Quat::IDENTITY);
             let joint = chain.finger_rest.index.proximal.unwrap();
             let ray = (chain.finger_rest.index.intermediate.unwrap().rest.position
                 - joint.rest.position)

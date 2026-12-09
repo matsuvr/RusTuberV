@@ -64,24 +64,36 @@ pub fn measure_arm_reference(arm: ArmLandmarks) -> Option<ArmReferenceLength> {
 /// Inputs are validated world observations, not normalized image coordinates.
 /// The +Y/+Z sign change converts Pose's basis to ArmTrackingTarget's canonical
 /// front view. No torso rotation, mirror, avatar scale, confidence policy, or
-/// bone-length stretching is applied here.
+/// bone-length stretching is applied here. In a partially observed hand,
+/// unreadable chains have zero angles. Live tracking applies its per-digit hold.
 #[must_use]
 pub fn retarget_arm_landmarks(
     arm: ArmLandmarks,
     reference: ArmReferenceLength,
 ) -> ArmTrackingTarget {
+    retarget_with_finger_presence(arm, reference).0
+}
+
+fn retarget_with_finger_presence(
+    arm: ArmLandmarks,
+    reference: ArmReferenceLength,
+) -> (ArmTrackingTarget, [bool; 5]) {
     let shoulder = vector(arm.shoulder.meters);
     let offset = |point: [f32; 3]| {
         let v = (vector(point) - shoulder) / reference.meters();
         [v.x, -v.y, -v.z]
     };
-    ArmTrackingTarget {
-        wrist: offset(arm.wrist.meters),
-        elbow_pole: offset(arm.elbow.meters),
-        palm_normal: observed_palm_normal(arm),
-        palm_forward: observed_palm_forward(arm),
-        fingers: observed_finger_pose(arm),
-    }
+    let observation = observed_finger_pose(arm);
+    (
+        ArmTrackingTarget {
+            wrist: offset(arm.wrist.meters),
+            elbow_pole: offset(arm.elbow.meters),
+            palm_normal: observed_palm_normal(arm),
+            palm_forward: observed_palm_forward(arm),
+            fingers: observation.map(|(pose, _)| pose),
+        },
+        observation.map_or([false; 5], |(_, present)| present),
+    )
 }
 
 /// Long axis from hand-internal differences; never mixes Pose and Hand origins.
@@ -151,10 +163,9 @@ const FINGER_FLEXION_LIMIT_RAD: [f32; 3] = [1.75, 1.92, 1.05];
 /// joint, and a real thumb stops well short of a finger's middle joint.
 const THUMB_IP_FLEXION_LIMIT_RAD: f32 = 1.22;
 
-/// Extract signed bends and spread as features for the pose selector.
-/// These raw measurements are not sent to the avatar. A rigid hand rotation
-/// cannot change the hand-local features used to choose an authored pose.
-fn observed_finger_pose(arm: ArmLandmarks) -> Option<HandFingerPose> {
+/// Hand-local joint measurements and validity in index-to-little, then thumb order.
+/// Every chain needs the shared palm basis, but no other finger's joint vectors.
+fn observed_finger_pose(arm: ArmLandmarks) -> Option<(HandFingerPose, [bool; 5])> {
     let landmarks = arm.hand?.landmarks;
     let point = |index: usize| landmarks.get(index).map(|value| vector(value.meters));
     let wrist = point(HAND_WRIST)?;
@@ -172,57 +183,77 @@ fn observed_finger_pose(arm: ArmLandmarks) -> Option<HandFingerPose> {
             .atan2(incoming.dot(&outgoing));
         angle.is_finite().then(|| angle.clamp(-limit, limit))
     };
-    let mut fingers = [[0.0; 3]; 4];
-    let mut spread = [0.0; 4];
-    for ((angles, opening), &[mcp, pip, dip, tip]) in
-        fingers.iter_mut().zip(&mut spread).zip(&FINGER_CHAINS)
-    {
-        let proximal = finite_normalized(point(pip)? - point(mcp)?)?;
+    let knuckle = |base, next| {
+        let proximal = finite_normalized(point(next)? - point(base)?)?;
         let [x, y, z] = local(proximal);
-        let [mcp_limit, pip_limit, dip_limit] = FINGER_FLEXION_LIMIT_RAD;
-        // A knuckle can flex past 90 degrees. Keep its in-plane opening in
-        // the forward half-plane; a backward projection then means flexion
-        // past 90, not a 180-degree change in spread or a reversed PIP axis.
+        // A backward projection means flexion past 90 degrees, not reversed spread.
         let facing = if y < 0.0 { -1.0 } else { 1.0 };
         let axis = finite_normalized((proximal * facing).cross(&normal))?;
-        *opening = (facing * x).atan2(facing * y);
-        *angles = [
-            z.atan2(facing * x.hypot(y)).clamp(-mcp_limit, mcp_limit),
-            bend(proximal, point(dip)? - point(pip)?, axis, pip_limit)?,
-            bend(
-                point(dip)? - point(pip)?,
-                point(tip)? - point(dip)?,
-                axis,
-                dip_limit,
-            )?,
-        ];
-    }
-    // The thumb is measured exactly like a finger, from its two real detected
-    // joints: the MCP-to-IP segment gives the knuckle elevation and the
-    // in-plane opening, and the IP joint gives its own bend. Nothing is
-    // measured from the CMC, so the thumb's base is not rotated by the
-    // ray's swing and the tip is not bent by a second, full-length angle.
-    let [mcp, ip, tip] = THUMB_CHAIN;
-    let proximal = finite_normalized(point(ip)? - point(mcp)?)?;
-    let [x, y, z] = local(proximal);
-    let facing = if y < 0.0 { -1.0 } else { 1.0 };
-    let axis = finite_normalized((proximal * facing).cross(&normal))?;
-    Some(HandFingerPose {
-        fingers,
-        spread,
-        thumb: [
-            z.atan2(facing * x.hypot(y))
-                .clamp(-FINGER_FLEXION_LIMIT_RAD[0], FINGER_FLEXION_LIMIT_RAD[0]),
-            bend(
-                proximal,
-                point(tip)? - point(ip)?,
-                axis,
-                THUMB_IP_FLEXION_LIMIT_RAD,
-            )?,
-        ],
-        thumb_spread: (facing * x).atan2(facing * y),
-        thumb_cmc: [0.0; 2],
+        let limit = FINGER_FLEXION_LIMIT_RAD[0];
+        let curl = z.atan2(facing * x.hypot(y)).clamp(-limit, limit);
+        Some((proximal, axis, curl, (facing * x).atan2(facing * y)))
+    };
+    let four = FINGER_CHAINS.map(|[mcp, pip, dip, tip]| {
+        let (proximal, axis, curl, spread) = knuckle(mcp, pip)?;
+        let middle = point(dip)? - point(pip)?;
+        let pip_curl = bend(proximal, middle, axis, FINGER_FLEXION_LIMIT_RAD[1])?;
+        let dip_curl = bend(
+            middle,
+            point(tip)? - point(dip)?,
+            axis,
+            FINGER_FLEXION_LIMIT_RAD[2],
+        )?;
+        Some(([curl, pip_curl, dip_curl], spread))
+    });
+    let thumb = (|| {
+        let [mcp, ip, tip] = THUMB_CHAIN;
+        let (proximal, axis, curl, spread) = knuckle(mcp, ip)?;
+        let ip_curl = bend(
+            proximal,
+            point(tip)? - point(ip)?,
+            axis,
+            THUMB_IP_FLEXION_LIMIT_RAD,
+        )?;
+        Some(([curl, ip_curl], spread))
+    })();
+    let [index, middle, ring, little] = four.map(|digit| digit.is_some());
+    let present = [index, middle, ring, little, thumb.is_some()];
+    let (thumb, thumb_spread) = thumb.unwrap_or_default();
+    present.contains(&true).then(|| {
+        (
+            HandFingerPose {
+                fingers: four.map(|digit| digit.unwrap_or_default().0),
+                spread: four.map(|digit| digit.unwrap_or_default().1),
+                thumb,
+                thumb_spread,
+                thumb_cmc: [0.0; 2],
+            },
+            present,
+        )
     })
+}
+
+/// Keep the last rendered angles during a short partial dropout. After expiry
+/// the finger smoother follows the zero angles of the missing chain.
+fn hold_missing_fingers(target: &mut HandFingerPose, previous: HandFingerPose, hold: [bool; 5]) {
+    let [index, middle, ring, little, thumb] = hold;
+    for (((angles, spread), (old_angles, old_spread)), keep) in target
+        .fingers
+        .iter_mut()
+        .zip(&mut target.spread)
+        .zip(previous.fingers.into_iter().zip(previous.spread))
+        .zip([index, middle, ring, little])
+    {
+        if keep {
+            *angles = old_angles;
+            *spread = old_spread;
+        }
+    }
+    if thumb {
+        target.thumb = previous.thumb;
+        target.thumb_spread = previous.thumb_spread;
+        target.thumb_cmc = previous.thumb_cmc;
+    }
 }
 
 /// One rigid palm frame, with Y toward the fingers and Z along the normal.
@@ -780,6 +811,14 @@ struct SideImageObservation {
     hand_wrist: Option<[f32; 2]>,
 }
 
+/// A retained source may be rendered repeatedly. Only a fresh measurement
+/// advances the capture time used to expire a missing digit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FingerVisibility {
+    present: bool,
+    last_seen: Option<MonoTimeNs>,
+}
+
 /// Per-side observation, calibration, smoothing, and blend state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ArmSideState {
@@ -806,6 +845,7 @@ struct ArmSideState {
     pole_blend: LossBlend,
     palm_blend: LossBlend,
     fingers_blend: LossBlend,
+    finger_visibility: [FingerVisibility; 5],
 }
 
 impl ArmSideState {
@@ -827,6 +867,10 @@ impl ArmSideState {
             pole_blend: LossBlend::new(),
             palm_blend: LossBlend::new(),
             fingers_blend: LossBlend::new(),
+            finger_visibility: [FingerVisibility {
+                present: false,
+                last_seen: None,
+            }; 5],
         }
     }
 
@@ -901,7 +945,7 @@ impl ArmSideState {
             return;
         };
 
-        let target = retarget_arm_landmarks(*arm, reference);
+        let (target, finger_presence) = retarget_with_finger_presence(*arm, reference);
         let previous_wrist = self.previous_wrist.replace(target.wrist);
         let teleported = !self.wrist_lost
             && previous_wrist.is_some_and(|previous| {
@@ -968,9 +1012,20 @@ impl ArmSideState {
             target.palm_forward = None;
             target.fingers = None;
         }
-        target.fingers = target
-            .fingers
-            .map(|pose| retarget_continuous_fingers(pose, flexion_sign));
+        target.fingers = target.fingers.map(|pose| {
+            let mut pose = retarget_continuous_fingers(pose, flexion_sign);
+            for (finger, present) in self.finger_visibility.iter_mut().zip(finger_presence) {
+                finger.present = present;
+                if present {
+                    finger.last_seen = Some(captured_at);
+                }
+            }
+            // Zero raw thumb spread maps to a closed CMC. An unseen thumb has no such target.
+            if !finger_presence[4] {
+                pose.thumb_cmc = [0.0; 2];
+            }
+            pose
+        });
         let fingers_observed = target.fingers.is_some();
         let mut elbow_tracked = false;
         if elbow_usable && let Some(pole) = stabilize_elbow_pole(self.last_pole, target) {
@@ -1035,7 +1090,17 @@ impl ArmSideState {
             .advance(now, self.presence.palm, &profile.blend);
         self.fingers_blend
             .advance(now, self.presence.fingers, &profile.blend);
-        if let (Some(source), Some(smoother)) = (self.source, self.smoother.as_mut()) {
+        if let (Some(mut source), Some(smoother)) = (self.source, self.smoother.as_mut()) {
+            if let (Some(target), Some(previous)) = (&mut source.fingers, smoother.fingers) {
+                let hold = self.finger_visibility.map(|finger| {
+                    !finger.present
+                        && finger.last_seen.is_some_and(|time| {
+                            std::time::Duration::from_nanos(now.0.saturating_sub(time.0))
+                                <= profile.blend.hold
+                        })
+                });
+                hold_missing_fingers(target, previous.output(), hold);
+            }
             let dt_sec = render_dt_ns.unwrap_or(0) as f32 * 1.0e-9;
             self.output = Some(smoother.advance(source, dt_sec));
         }
@@ -2544,6 +2609,10 @@ mod tests {
         );
     }
 
+    fn observed_pose(arm: ArmLandmarks) -> Option<HandFingerPose> {
+        observed_finger_pose(arm).map(|(pose, _)| pose)
+    }
+
     #[test]
     fn the_thumb_ignores_the_model_placed_cmc_landmark() {
         // The Hand Landmarker places landmark 1 with the hand model rather
@@ -2551,14 +2620,14 @@ mod tests {
         // measured from it therefore swung the avatar's thumb base whenever
         // the thumb moved at all, and the extra full-length angle drove the
         // tip past straight. Only the two detected joints may be read.
-        let baseline = observed_finger_pose(ArmLandmarks {
+        let baseline = observed_pose(ArmLandmarks {
             hand: Some(flat_hand([[0.0; 3]; 4], [0.4, 0.3])),
             ..arm()
         })
         .expect("the hand defines a thumb");
         let mut moved = flat_hand([[0.0; 3]; 4], [0.4, 0.3]);
         moved.landmarks[1] = point([0.09, -0.06, 0.11]);
-        let displaced = observed_finger_pose(ArmLandmarks {
+        let displaced = observed_pose(ArmLandmarks {
             hand: Some(moved),
             ..arm()
         })
@@ -2572,7 +2641,7 @@ mod tests {
 
     #[test]
     fn a_thumb_straight_leg_reports_no_flexion() {
-        let pose = observed_finger_pose(ArmLandmarks {
+        let pose = observed_pose(ArmLandmarks {
             hand: Some(flat_hand([[0.0; 3]; 4], [0.0, 0.0])),
             ..arm()
         })
@@ -2600,7 +2669,7 @@ mod tests {
                     Vector3::new(0.02, 0.05, 0.0) + ray * (0.03 * (step + 1) as f32),
                 ));
             }
-            observed_finger_pose(ArmLandmarks {
+            observed_pose(ArmLandmarks {
                 hand: Some(posed),
                 ..arm()
             })
@@ -2618,7 +2687,7 @@ mod tests {
     #[test]
     fn local_finger_shape_and_smoothing_ignore_rigid_hand_motion() {
         let hand = flat_hand([[0.3, 0.5, 0.2]; 4], [0.2, 0.4]);
-        let pose = observed_finger_pose(ArmLandmarks {
+        let pose = observed_pose(ArmLandmarks {
             hand: Some(hand),
             ..arm()
         })
@@ -2650,7 +2719,7 @@ mod tests {
                 point.meters =
                     array(rotation * vector(point.meters) + Vector3::new(0.1, -0.2, 0.4));
             }
-            let moved_pose = observed_finger_pose(ArmLandmarks {
+            let moved_pose = observed_pose(ArmLandmarks {
                 hand: Some(moved),
                 ..arm()
             })
@@ -2674,6 +2743,141 @@ mod tests {
                     )
                 {
                     assert!((a - b).abs() < 1.0e-4, "{a} != {b}");
+                }
+            }
+        }
+    }
+
+    fn curled_arm(angle: f32) -> ArmLandmarks {
+        ArmLandmarks {
+            hand: Some(flat_hand([[angle; 3]; 4], [angle; 2])),
+            ..arm()
+        }
+    }
+
+    fn collapse_tip(arm: &mut ArmLandmarks, tip: usize) {
+        let points = &mut arm.hand.as_mut().unwrap().landmarks;
+        points[tip] = points[tip - 1];
+    }
+
+    #[test]
+    #[ignore = "requires Quint traces"]
+    fn quint_finger_observation() {
+        crate::quint_replay::traces("finger_observation", |states| {
+            let profile = ArmTrackingProfile::default();
+            let mut good = curled_arm(0.7);
+            let mut input = good;
+            let mut state = tracked_state(input, &profile);
+            let mut expected =
+                FingerSmootherState::new(state.right.output.unwrap().fingers.unwrap());
+            let start = state.last_now.unwrap().0;
+            let mut captured = start;
+            let mut seq = TRACKED_FRAMES - 1;
+            for (step, event) in states.iter().skip(1).enumerate() {
+                let now = start + (step as u64 + 1) * 50_000_000;
+                if event["fresh"].as_bool().unwrap() {
+                    captured = now;
+                    seq += 1;
+                    good = curled_arm(if seq % 2 == 0 { 1.1 } else { 0.8 });
+                    input = good;
+                    for (name, tip) in [("index", 8), ("thumb", 4)] {
+                        if !event[name]["visible"].as_bool().unwrap() {
+                            collapse_tip(&mut input, tip);
+                        }
+                    }
+                }
+                let actual = feed_held(&mut state, input, seq, captured, now, &profile)
+                    .unwrap()
+                    .targets
+                    .right
+                    .unwrap()
+                    .fingers
+                    .unwrap();
+                let mut desired = retarget_continuous_fingers(observed_pose(good).unwrap(), 1.0);
+                let last = expected.output();
+                match event["indexTarget"].as_str().unwrap() {
+                    "hold" => {
+                        desired.fingers[0] = last.fingers[0];
+                        desired.spread[0] = last.spread[0];
+                    }
+                    "relax" => {
+                        desired.fingers[0] = [0.0; 3];
+                        desired.spread[0] = 0.0;
+                    }
+                    "observe" => {}
+                    other => panic!("unknown index mode {other}"),
+                }
+                match event["thumbTarget"].as_str().unwrap() {
+                    "hold" => {
+                        desired.thumb = last.thumb;
+                        desired.thumb_cmc = last.thumb_cmc;
+                        desired.thumb_spread = last.thumb_spread;
+                    }
+                    "relax" => {
+                        desired.thumb = [0.0; 2];
+                        desired.thumb_cmc = [0.0; 2];
+                        desired.thumb_spread = 0.0;
+                    }
+                    "observe" => {}
+                    other => panic!("unknown thumb mode {other}"),
+                }
+                expected.step(desired, 50_000_000_f32 * 1.0e-9);
+                assert_eq!(actual, expected.output());
+            }
+        });
+    }
+
+    fn digit_angles(pose: HandFingerPose) -> [[f32; 5]; 5] {
+        let four = std::array::from_fn(|i| {
+            let [mcp, pip, dip] = pose.fingers[i];
+            [mcp, pip, dip, pose.spread[i], 0.0]
+        });
+        let [index, middle, ring, little] = four;
+        let [mcp, ip] = pose.thumb;
+        let [flexion, abduction] = pose.thumb_cmc;
+        [
+            index,
+            middle,
+            ring,
+            little,
+            [mcp, ip, flexion, abduction, pose.thumb_spread],
+        ]
+    }
+
+    #[test]
+    fn a_collapsed_digit_holds_while_the_other_four_follow_motion() {
+        let profile = ArmTrackingProfile::default();
+        let initial = tracked_state(curled_arm(0.7), &profile);
+        let last_time = initial.last_now.unwrap().0;
+        let previous = digit_angles(initial.right.output.unwrap().fingers.unwrap());
+        for (failed, tip) in [8, 12, 16, 20, 4].into_iter().enumerate() {
+            let mut state = initial;
+            let mut intact = initial;
+            for step in 1..=9 {
+                let time = last_time + step * OBSERVATION_STEP_NS;
+                let seq = TRACKED_FRAMES + step;
+                let moving = curled_arm(if step % 2 == 0 { 1.05 } else { 1.1 });
+                let mut partial = moving;
+                if step < 9 {
+                    collapse_tip(&mut partial, tip);
+                }
+                let prior = digit_angles(state.right.output.unwrap().fingers.unwrap());
+                let actual = feed(&mut state, partial, seq, time, &profile).unwrap();
+                let control = feed(&mut intact, moving, seq, time, &profile).unwrap();
+                assert_eq!(actual.weights.right, control.weights.right);
+                let pose = digit_angles(actual.targets.right.unwrap().fingers.unwrap());
+                let good = digit_angles(control.targets.right.unwrap().fingers.unwrap());
+                for (digit, angles) in pose.iter().enumerate() {
+                    if digit != failed {
+                        assert_eq!(*angles, good[digit]);
+                        assert!(angles[0] > previous[digit][0]);
+                    } else if step <= 4 {
+                        assert_eq!(*angles, previous[digit]);
+                    } else if step < 9 {
+                        assert!(angles[0] < prior[digit][0]);
+                    } else {
+                        assert!(angles[0] > prior[digit][0]);
+                    }
                 }
             }
         }
