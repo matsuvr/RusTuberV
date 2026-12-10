@@ -1,11 +1,10 @@
 //! Main viewport mouse input routing for camera controls.
 
 use bevy::ecs::system::SystemParam;
-use bevy::input::mouse::{
-    AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine, MouseScrollUnit,
-};
+use bevy::input::ButtonState;
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollPixelsPerLine, MouseScrollUnit};
 use bevy::prelude::*;
-use bevy::window::{PrimaryWindow, Window};
+use bevy::window::{PrimaryWindow, Window, WindowEvent};
 use bevy_vrm1::prelude::{HeadBoneEntity, HipsBoneEntity};
 
 use super::camera_control::{AvatarCameraControl, CameraControlGeometryError, geometry};
@@ -59,15 +58,15 @@ pub fn normalized_vertical_scroll(
 /// Applies captured orbit/pan and background-only wheel dolly to the viewport.
 ///
 /// The system reads only `Camera` and `Transform`; perspective projection and
-/// FOV are deliberately absent from the query. Mouse deltas are already frame
-/// accumulations, so no delta-time factor is applied. Orbit re-anchors its
-/// pivot on the avatar's live position every frame, so left-drag rotation
+/// FOV are deliberately absent from the query. Cursor deltas are accumulated
+/// without a delta-time factor. Orbit re-anchors its
+/// pivot on the avatar's live position when the cursor moves, so left-drag rotation
 /// stays centered on the avatar even after pan or tracking moved it.
 #[derive(SystemParam)]
 pub(crate) struct CameraInputWorld<'w, 's> {
     gate: Res<'w, super::camera_control::CameraPointerInputGate>,
     lifecycle: Res<'w, AvatarLifecycle>,
-    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    windows: Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
     cameras:
         Query<'w, 's, (&'static Camera, &'static mut Transform), With<super::AvatarViewportCamera>>,
     roots: Query<'w, 's, (&'static HeadBoneEntity, &'static HipsBoneEntity)>,
@@ -83,14 +82,58 @@ fn avatar_focus(input: &CameraInputWorld) -> Option<Vec3> {
     super::avatar_focus_point(head, hips)
 }
 
+fn drag_delta<'a>(
+    events: impl Iterator<Item = &'a WindowEvent>,
+    window: Entity,
+    button: MouseButton,
+    mut held: bool,
+) -> Vec2 {
+    let mut delta = Vec2::ZERO;
+    for event in events {
+        match event {
+            WindowEvent::MouseButtonInput(input)
+                if input.window == window && input.button == button =>
+            {
+                held = input.state == ButtonState::Pressed;
+            }
+            WindowEvent::CursorMoved(cursor) if held && cursor.window == window => {
+                delta += cursor.delta.unwrap_or_default();
+            }
+            _ => {}
+        }
+    }
+    delta
+}
+
 pub(crate) fn apply_camera_pointer_input(
     mut input: CameraInputWorld,
     mut gesture: ResMut<CameraPointerGesture>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mouse_motion: Res<AccumulatedMouseMotion>,
+    mut window_events: MessageReader<WindowEvent>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
     mut camera_control: ResMut<AvatarCameraControl>,
 ) {
+    let window = input.windows.iter().next();
+    let held = *gesture != CameraPointerGesture::None;
+    // Left wins if both buttons arrive in one frame.
+    let button = match *gesture {
+        CameraPointerGesture::Orbit { .. } => Some(MouseButton::Left),
+        CameraPointerGesture::Pan { .. } => Some(MouseButton::Right),
+        CameraPointerGesture::None if input.gate.allows_camera_input() => {
+            [MouseButton::Left, MouseButton::Right]
+                .into_iter()
+                .find(|button| mouse_buttons.just_pressed(*button))
+        }
+        CameraPointerGesture::None => None,
+    };
+    // Follow the visible cursor in logical pixels. Windows raw input can
+    // report absolute pointer coordinates in the device-motion stream.
+    let cursor_delta = if let (Some((window, _)), Some(button)) = (window, button) {
+        drag_delta(window_events.read(), window, button, held)
+    } else {
+        window_events.clear();
+        Vec2::ZERO
+    };
     let Some(generation) = camera_control.active_generation() else {
         *gesture = CameraPointerGesture::None;
         return;
@@ -101,12 +144,7 @@ pub(crate) fn apply_camera_pointer_input(
         *gesture = CameraPointerGesture::None;
         return;
     }
-    if input
-        .windows
-        .iter()
-        .next()
-        .is_some_and(|window| !window.focused)
-    {
+    if window.is_some_and(|(_, window)| !window.focused) {
         *gesture = CameraPointerGesture::None;
         return;
     }
@@ -120,42 +158,35 @@ pub(crate) fn apply_camera_pointer_input(
         return;
     };
 
-    let active_gesture = match *gesture {
-        CameraPointerGesture::None if input.gate.allows_camera_input() => {
-            // Left wins if both buttons arrive in one frame. Once selected,
-            // the mode cannot switch until its corresponding release.
-            if mouse_buttons.just_pressed(MouseButton::Left) {
-                *gesture = CameraPointerGesture::Orbit { generation };
-            } else if mouse_buttons.just_pressed(MouseButton::Right) {
-                *gesture = CameraPointerGesture::Pan { generation };
-            }
-            *gesture
-        }
-        existing => existing,
-    };
+    if !held {
+        *gesture = match button {
+            Some(MouseButton::Left) => CameraPointerGesture::Orbit { generation },
+            Some(MouseButton::Right) => CameraPointerGesture::Pan { generation },
+            _ => CameraPointerGesture::None,
+        };
+    }
+    let active_gesture = *gesture;
 
     let mut next = current;
     match active_gesture {
         CameraPointerGesture::Orbit {
             generation: captured,
         } if captured == generation => {
-            // Re-anchor the pivot on the avatar's live position every frame
-            // so orbit revolves around the avatar instead of the stale panned
-            // target. The camera itself only moves once an orbit delta is
-            // applied, so a motionless press never jumps the view.
-            if let Some(focus) = focus
-                && let Ok(reanchored) = geometry::retarget(next, focus)
-            {
-                next = reanchored;
-            }
             let sensitivity = camera_control.config().orbit_radians_per_pixel;
-            if sensitivity.is_finite() && sensitivity > 0.0 && mouse_motion.delta.is_finite() {
+            if cursor_delta != Vec2::ZERO
+                && cursor_delta.is_finite()
+                && sensitivity.is_finite()
+                && sensitivity > 0.0
+            {
+                let pivot = focus
+                    .and_then(|focus| geometry::retarget(next, focus).ok())
+                    .unwrap_or(next);
                 // Positive screen Y is downward, so dragging downward raises
                 // the orbit camera and produces a positive pitch delta.
                 if let Ok(candidate) = geometry::orbit(
-                    next,
-                    mouse_motion.delta.x * sensitivity,
-                    mouse_motion.delta.y * sensitivity,
+                    pivot,
+                    cursor_delta.x * sensitivity,
+                    cursor_delta.y * sensitivity,
                 ) {
                     next = candidate;
                 }
@@ -168,7 +199,7 @@ pub(crate) fn apply_camera_pointer_input(
                 .gate
                 .preview_size()
                 .or_else(|| camera.logical_viewport_size())
-                && let Ok(candidate) = geometry::pan(next, mouse_motion.delta, viewport_size)
+                && let Ok(candidate) = geometry::pan(next, cursor_delta, viewport_size)
             {
                 next = candidate;
             }
@@ -219,6 +250,8 @@ mod tests {
     use crate::framing::camera_control::{
         AvatarCameraControlState, CameraControlPose, CameraPointerInputGate, FIXED_VERTICAL_FOV,
     };
+    use bevy::input::mouse::{MouseButtonInput, MouseMotion};
+    use bevy::window::CursorMoved;
 
     fn ready_app() -> (App, Entity, AvatarGeneration) {
         let mut app = App::new();
@@ -226,10 +259,11 @@ mod tests {
             .init_resource::<CameraPointerGesture>()
             .init_resource::<AvatarLifecycle>()
             .init_resource::<AvatarCameraControl>()
-            .init_resource::<AccumulatedMouseMotion>()
+            .add_message::<WindowEvent>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<ButtonInput<MouseButton>>()
             .add_systems(Update, apply_camera_pointer_input);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
 
         let camera_transform = Transform::from_translation(Vec3::new(0.0, 1.0, 5.0))
             .looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
@@ -276,12 +310,52 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(button);
+        button_event(app, button, ButtonState::Pressed);
     }
 
     fn release(app: &mut App, button: MouseButton) {
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(button);
+        button_event(app, button, ButtonState::Released);
+    }
+
+    fn primary_window(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .expect("test primary window")
+    }
+
+    fn button_event(app: &mut App, button: MouseButton, state: ButtonState) {
+        let window = primary_window(app);
+        app.world_mut()
+            .write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                button,
+                state,
+                window,
+            }));
+    }
+
+    fn move_cursor(app: &mut App, delta: Vec2) {
+        let window = primary_window(app);
+        cursor_event(app, window, Some(delta));
+    }
+
+    fn cursor_event(app: &mut App, window: Entity, delta: Option<Vec2>) {
+        app.world_mut()
+            .write_message(WindowEvent::CursorMoved(CursorMoved {
+                window,
+                position: Vec2::ZERO,
+                delta,
+            }));
+    }
+
+    fn move_device(app: &mut App) {
+        app.world_mut()
+            .write_message(WindowEvent::MouseMotion(MouseMotion {
+                delta: Vec2::new(40_000.0, 30_000.0),
+            }));
     }
 
     fn clear_buttons(app: &mut App) {
@@ -293,9 +367,7 @@ mod tests {
     fn pose_after_orbit_drag(delta: Vec2) -> CameraControlPose {
         let (mut app, _, generation) = ready_app();
         press(&mut app, MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = delta;
+        move_cursor(&mut app, delta);
         app.update();
         app.world()
             .resource::<AvatarCameraControl>()
@@ -358,9 +430,7 @@ mod tests {
     fn background_left_drag_captures_orbit_and_release_clears_it() {
         let (mut app, camera, generation) = ready_app();
         press(&mut app, MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::new(20.0, -10.0);
+        move_cursor(&mut app, Vec2::new(20.0, -10.0));
         app.update();
 
         assert_eq!(
@@ -408,6 +478,64 @@ mod tests {
     }
 
     #[test]
+    fn orbit_uses_only_cursor_motion_between_press_and_release_in_one_update() {
+        let (mut app, _, generation) = ready_app();
+        move_cursor(&mut app, Vec2::splat(600.0));
+        press(&mut app, MouseButton::Left);
+        move_device(&mut app);
+        move_cursor(&mut app, Vec2::new(4.0, 6.0));
+        move_cursor(&mut app, Vec2::new(8.0, -3.0));
+        release(&mut app, MouseButton::Left);
+        move_cursor(&mut app, Vec2::splat(600.0));
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<AvatarCameraControl>()
+                .current_for(generation),
+            Some(pose_after_orbit_drag(Vec2::new(12.0, 3.0)))
+        );
+        assert_eq!(
+            *app.world().resource::<CameraPointerGesture>(),
+            CameraPointerGesture::None
+        );
+    }
+
+    #[test]
+    #[ignore = "generated Quint ITF traces"]
+    fn quint_camera_pointer() {
+        crate::quint_tests::replay::traces("camera_pointer", |states| {
+            let (mut app, camera, generation) = ready_app();
+            let primary = primary_window(&mut app);
+            let secondary = app.world_mut().spawn(Window::default()).id();
+            for row in states {
+                clear_buttons(&mut app);
+                let before = app.world().get::<Transform>(camera).unwrap().translation;
+                let motion = Vec2::new(6.0, 2.0);
+                match row["event"].as_str().unwrap() {
+                    "init" => {}
+                    "press" => press(&mut app, MouseButton::Left),
+                    "release" => release(&mut app, MouseButton::Left),
+                    "cursor" => move_cursor(&mut app, motion),
+                    "device" => move_device(&mut app),
+                    "secondary" => cursor_event(&mut app, secondary, Some(motion)),
+                    "reenter" => cursor_event(&mut app, primary, None),
+                    other => panic!("{other}"),
+                }
+                app.update();
+                let held = *app.world().resource::<CameraPointerGesture>()
+                    == (CameraPointerGesture::Orbit { generation });
+                let after = app.world().get::<Transform>(camera).unwrap().translation;
+                assert_eq!(held, row["held"].as_bool().unwrap());
+                assert_eq!(
+                    before.distance(after) > 0.001,
+                    row["moved"].as_bool().unwrap()
+                );
+            }
+        });
+    }
+
+    #[test]
     fn simultaneous_buttons_choose_orbit_deterministically() {
         let (mut app, _, generation) = ready_app();
         press(&mut app, MouseButton::Left);
@@ -427,9 +555,7 @@ mod tests {
             ready_app_with_avatar(Vec3::new(0.0, 1.8, 0.0), Vec3::new(0.0, 1.0, 0.0));
 
         press(&mut app, MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::new(200.0, 0.0);
+        move_cursor(&mut app, Vec2::new(200.0, 0.0));
         app.update();
         clear_buttons(&mut app);
         release(&mut app, MouseButton::Right);
@@ -442,9 +568,7 @@ mod tests {
         assert_ne!(panned.target(), focus);
 
         press(&mut app, MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::new(-40.0, 0.0);
+        move_cursor(&mut app, Vec2::new(-40.0, 0.0));
         app.update();
 
         let orbited = app
@@ -469,9 +593,7 @@ mod tests {
         app.world_mut()
             .entity_mut(hips_entity)
             .insert(GlobalTransform::from_translation(Vec3::new(2.0, 1.0, 0.0)));
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::new(-30.0, 0.0);
+        move_cursor(&mut app, Vec2::new(-30.0, 0.0));
         app.update();
 
         let focus = Vec3::new(2.0, 1.48, 0.0);
@@ -530,9 +652,7 @@ mod tests {
             .resource_mut::<CameraPointerInputGate>()
             .set_preview_size(Some(size));
         press(&mut app, MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = delta;
+        move_cursor(&mut app, delta);
         app.update();
         let after = app
             .world()
@@ -562,9 +682,7 @@ mod tests {
             .resource_mut::<CameraPointerInputGate>()
             .set_ui_owns_pointer(true);
         press(&mut app, MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::new(20.0, 0.0);
+        move_cursor(&mut app, Vec2::new(20.0, 0.0));
         let before = app.world().get::<Transform>(camera).unwrap().translation;
         app.update();
         assert_eq!(
@@ -584,9 +702,7 @@ mod tests {
             .resource_mut::<ButtonInput<MouseButton>>()
             .reset_all();
         press(&mut app, MouseButton::Left);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::X;
+        move_cursor(&mut app, Vec2::X);
         app.update();
         assert_eq!(
             *app.world().resource::<CameraPointerGesture>(),
@@ -597,9 +713,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<CameraPointerInputGate>()
             .set_ui_owns_pointer(true);
-        app.world_mut()
-            .resource_mut::<AccumulatedMouseMotion>()
-            .delta = Vec2::new(10.0, 0.0);
+        move_cursor(&mut app, Vec2::new(10.0, 0.0));
         let during_ui = app.world().get::<Transform>(camera).unwrap().translation;
         app.update();
         assert_ne!(
