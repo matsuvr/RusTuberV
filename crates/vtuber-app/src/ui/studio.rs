@@ -251,6 +251,14 @@ pub(super) fn view(
         ),
         12.,
     );
+    if vm.avatar.is_ready {
+        v.text(
+            "monitor-full-screen-help",
+            "monitor",
+            t(lang, "Click to show the avatar full screen"),
+            12.,
+        );
+    }
     v.container(
         "page",
         "content",

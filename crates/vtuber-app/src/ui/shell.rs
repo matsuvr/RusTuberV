@@ -97,6 +97,7 @@ impl Plugin for UiShellPlugin {
                 Update,
                 (
                     super::input::keyboard_input,
+                    super::input::avatar_monitor_input,
                     session_update,
                     render_view,
                     super::widgets::sync_button_labels,

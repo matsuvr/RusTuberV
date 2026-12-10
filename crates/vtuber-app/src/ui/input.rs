@@ -7,7 +7,11 @@ use crate::{
 };
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::input_focus::InputFocus;
-use bevy::picking::hover::Hovered;
+use bevy::picking::{
+    events::{PointerClick, PointerDragEnd},
+    hover::Hovered,
+    pointer::PointerButton,
+};
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, RequestClose, ValueChange};
 use bevy::window::PrimaryWindow;
@@ -276,6 +280,31 @@ pub(crate) fn keyboard_input(
         ownership.modifiers.clear();
     }
 }
+pub(crate) fn avatar_monitor_input(
+    mut clicks: MessageReader<PointerClick>,
+    mut drag_ends: MessageReader<PointerDragEnd>,
+    monitor: Query<Entity, With<AvatarMonitor>>,
+    vm: Res<UiViewModel>,
+    mut state: ResMut<UiState>,
+) {
+    let monitor = monitor.single().ok();
+    let clicked = clicks
+        .read()
+        .filter(|event| Some(event.entity) == monitor && event.button == PointerButton::Primary)
+        .count()
+        != 0;
+    // Bevy sends Click as well as DragEnd when the pointer releases over its drag target.
+    let dragged = drag_ends
+        .read()
+        .filter(|event| Some(event.entity) == monitor && event.button == PointerButton::Primary)
+        .count()
+        != 0;
+    if clicked && !dragged && state.controls_open && state.dropdown.is_none() && vm.avatar.is_ready
+    {
+        state.set_controls_open(false);
+    }
+}
+
 pub(crate) fn pointer_gate(
     surfaces: Query<(&Hovered, Option<&AvatarMonitor>, &ComputedNode), With<StudioSurface>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -338,7 +367,9 @@ mod tests {
             .init_resource::<InputOwnership>()
             .init_resource::<super::super::file_dialog::FileDialogState>()
             .add_message::<KeyboardInput>()
-            .add_systems(Update, keyboard_input);
+            .add_message::<PointerClick>()
+            .add_message::<PointerDragEnd>()
+            .add_systems(Update, (keyboard_input, avatar_monitor_input).chain());
         let window = app
             .world_mut()
             .spawn((
@@ -369,6 +400,62 @@ mod tests {
             text: None,
         });
     }
+    fn release_avatar_monitor(app: &mut App, window: Entity, monitor: Entity, dragged: bool) {
+        use bevy::picking::{
+            backend::HitData,
+            events::Pointer,
+            pointer::{Location, PointerId},
+        };
+        let pointer = Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(
+                    bevy::window::WindowRef::Entity(window)
+                        .normalize(Some(window))
+                        .unwrap(),
+                ),
+                position: Vec2::X * 24.,
+            },
+        );
+        app.world_mut().write_message(PointerClick {
+            entity: monitor,
+            pointer: pointer.clone(),
+            button: PointerButton::Primary,
+            hit: HitData::new(window, 0., None, None),
+            duration: std::time::Duration::from_millis(20),
+            count: 1,
+        });
+        if dragged {
+            app.world_mut().write_message(PointerDragEnd {
+                entity: monitor,
+                pointer,
+                button: PointerButton::Primary,
+                distance: Vec2::X * 24.,
+            });
+        }
+    }
+
+    #[test]
+    fn avatar_monitor_click_closes_controls_without_treating_an_orbit_as_a_click() {
+        let (mut app, window) = app();
+        let monitor = app.world_mut().spawn(AvatarMonitor).id();
+        app.world_mut().resource_mut::<UiState>().camera_consent =
+            super::super::privacy::CameraPreviewConsent::Visible;
+
+        release_avatar_monitor(&mut app, window, monitor, true);
+        app.update();
+        assert!(app.world().resource::<UiState>().controls_open);
+
+        release_avatar_monitor(&mut app, window, monitor, false);
+        app.update();
+        let state = app.world().resource::<UiState>();
+        assert!(!state.controls_open);
+        assert_eq!(
+            state.camera_consent,
+            super::super::privacy::CameraPreviewConsent::Hidden
+        );
+    }
+
     #[test]
     fn standard_button_pointer_events_deliver_language_action_and_respect_disabled() {
         use bevy::picking::{
@@ -614,6 +701,7 @@ mod tests {
         crate::quint_replay::traces("ui_input", |states| {
             let (mut app, window) = app();
             let widget = app.world_mut().spawn_empty().id();
+            let monitor = app.world_mut().spawn(AvatarMonitor).id();
             for row in states {
                 match row["event"].as_str().unwrap() {
                     "init" => {}
@@ -674,6 +762,9 @@ mod tests {
                         ButtonState::Pressed,
                         false,
                     ),
+                    "f1" => key(&mut app, window, KeyCode::F1, ButtonState::Pressed, false),
+                    "avatarClick" => release_avatar_monitor(&mut app, window, monitor, false),
+                    "avatarDrag" => release_avatar_monitor(&mut app, window, monitor, true),
                     other => panic!("{other}"),
                 }
                 app.update();
@@ -690,10 +781,9 @@ mod tests {
                     other => panic!("{other:?}"),
                 };
                 assert_eq!(emitted, row["emitted"]);
-                assert_eq!(
-                    app.world().resource::<UiState>().dropdown.is_some(),
-                    row["popup"]
-                );
+                let state = app.world().resource::<UiState>();
+                assert_eq!(state.dropdown.is_some(), row["popup"]);
+                assert_eq!(state.controls_open, row["controls"]);
             }
         });
     }
