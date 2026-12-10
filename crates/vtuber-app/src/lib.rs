@@ -5,7 +5,7 @@
 //! # Application flow
 //!
 //! [`AppRuntimePlugin`] installs shared resources and worker bridges.
-//! [`ui::UiShellPlugin`] installs egui rendering and input; the desktop owns
+//! [`ui::UiShellPlugin`] installs Bevy UI rendering and input; the desktop owns
 //! execution schedules through [`configure_execution_schedules`].
 //!
 //! - [`actions::UiAction`] carries UI intent to [`orchestrator::process_ui_actions_system`].
@@ -102,7 +102,7 @@ pub mod preview_landmarks;
 #[cfg(feature = "dev-synthetic-input")]
 pub mod synthetic_tracking;
 
-/// UI rendering module using bevy_egui.
+/// UI rendering module using bevy_ui.
 pub mod ui;
 
 /// UI view models — immutable snapshots for rendering the UI.

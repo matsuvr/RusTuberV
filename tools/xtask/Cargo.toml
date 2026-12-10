@@ -15,7 +15,6 @@ path = "src/main.rs"
 
 [dependencies]
 bevy = { workspace = true }
-bevy_egui = { workspace = true }
 bevy_vrm1 = { workspace = true, features = ["log"] }
 vtuber-ndi = { path = "../../crates/vtuber-ndi" }
 vtuber-core = { path = "../../crates/vtuber-core", features = ["serde"] }

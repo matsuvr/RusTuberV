@@ -1442,7 +1442,7 @@ fn quint_review() {
             .windows(14)
             .position(|w| w == b"Review Fixture")
             .unwrap();
-        let versions = [b'A', b'X', b'B'].map(|name| {
+        let versions = (*b"AXB").map(|name| {
             let mut bytes = bytes.clone();
             bytes[marker] = name;
             bytes

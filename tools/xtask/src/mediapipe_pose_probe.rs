@@ -19,6 +19,7 @@ use vtuber_core::{
 };
 #[cfg(target_os = "windows")]
 use vtuber_inference::FaceTrackingInference;
+#[cfg(target_os = "windows")]
 use vtuber_inference::MediaPipeTask;
 #[cfg(target_os = "windows")]
 use vtuber_inference::backend::mediapipe::MediaPipeRuntime;

@@ -556,11 +556,11 @@ mod tests {
     }
 
     #[test]
-    fn egui_owned_start_is_blocked_but_captured_drag_continues_over_ui() {
+    fn ui_owned_start_is_blocked_but_captured_drag_continues_over_ui() {
         let (mut app, camera, generation) = ready_app();
         app.world_mut()
             .resource_mut::<CameraPointerInputGate>()
-            .set_egui_owns_pointer(true);
+            .set_ui_owns_pointer(true);
         press(&mut app, MouseButton::Left);
         app.world_mut()
             .resource_mut::<AccumulatedMouseMotion>()
@@ -579,7 +579,7 @@ mod tests {
         clear_buttons(&mut app);
         app.world_mut()
             .resource_mut::<CameraPointerInputGate>()
-            .set_egui_owns_pointer(false);
+            .set_ui_owns_pointer(false);
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .reset_all();
@@ -596,7 +596,7 @@ mod tests {
         clear_buttons(&mut app);
         app.world_mut()
             .resource_mut::<CameraPointerInputGate>()
-            .set_egui_owns_pointer(true);
+            .set_ui_owns_pointer(true);
         app.world_mut()
             .resource_mut::<AccumulatedMouseMotion>()
             .delta = Vec2::new(10.0, 0.0);

@@ -6,7 +6,6 @@ use bevy::{
     asset::io::{AssetSourceBuilder, AssetSourceBuilders},
     prelude::*,
 };
-use bevy_egui::EguiPlugin;
 use bevy_vrm1::prelude::{HipsBoneEntity, RestGlobalTransform, RestTransform};
 use serde::Serialize;
 use serde_json::json;
@@ -150,7 +149,6 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             bevy::diagnostic::SystemInformationDiagnosticsPlugin,
         ))
-        .add_plugins(EguiPlugin::default())
         .add_plugins(VtuberAvatarPlugin)
         .insert_resource(tracking.body)
         .insert_resource(ArmSourceSelection {

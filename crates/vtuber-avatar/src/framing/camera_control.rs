@@ -348,11 +348,11 @@ pub struct AvatarCameraControl {
     config: CameraControlConfig,
 }
 
-/// Gate published by the UI layer to distinguish egui-owned pointer input
-/// from the main 3D background. The avatar crate remains independent of egui.
+/// Gate published by the UI layer to distinguish UI-owned pointer input
+/// from the main 3D background. The avatar crate remains independent of UI.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
 pub struct CameraPointerInputGate {
-    egui_owns_pointer: bool,
+    ui_owns_pointer: bool,
     preview_size: Option<Vec2>,
 }
 
@@ -366,15 +366,15 @@ impl CameraPointerInputGate {
         self.preview_size
     }
 
-    /// Sets whether egui currently owns the pointer.
-    pub fn set_egui_owns_pointer(&mut self, owns_pointer: bool) {
-        self.egui_owns_pointer = owns_pointer;
+    /// Sets whether UI currently owns the pointer.
+    pub fn set_ui_owns_pointer(&mut self, owns_pointer: bool) {
+        self.ui_owns_pointer = owns_pointer;
     }
 
     /// Returns `true` when the viewport may capture camera input.
     #[must_use]
     pub const fn allows_camera_input(&self) -> bool {
-        !self.egui_owns_pointer
+        !self.ui_owns_pointer
     }
 }
 

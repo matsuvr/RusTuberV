@@ -60,7 +60,6 @@ pub fn configure_execution_schedules(app: &mut App) {
         Update.intern(),
         PostUpdate.intern(),
         Last.intern(),
-        bevy_egui::EguiPrimaryContextPass.intern(),
     ] {
         app.edit_schedule(label, |schedule| {
             schedule.set_executor(SingleThreadedExecutor::new());

@@ -14,7 +14,6 @@ use std::process::ExitCode;
 use bevy::asset::io::{AssetSourceBuilder, AssetSourceBuilders};
 use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, SystemInformationDiagnosticsPlugin};
 use bevy::prelude::*;
-use bevy_egui::EguiPlugin;
 use vtuber_app::import;
 use vtuber_app::inference_runtime::InferenceProjectRoot;
 use vtuber_app::orchestrator::Orchestrator;
@@ -189,7 +188,6 @@ fn run() -> Result<(), StartupError> {
             FrameTimeDiagnosticsPlugin::default(),
             SystemInformationDiagnosticsPlugin,
         ))
-        .add_plugins(EguiPlugin::default())
         .add_plugins(VtuberAvatarPlugin)
         .insert_resource(tracking.body)
         .insert_resource(ArmSourceSelection {

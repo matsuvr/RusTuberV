@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy_egui::{EguiTextureHandle, EguiUserTextures};
 use vtuber_camera::capture::{CaptureController, CaptureServiceState};
 use vtuber_camera::device::{CameraBackend, CameraDescriptor, CameraRequest};
 use vtuber_core::metrics::RateCounter;
@@ -381,6 +380,13 @@ pub(crate) fn update_preview_texture_system(
     mut last_upload: Local<Option<std::time::Instant>>,
 ) {
     if !preview.visible {
+        if last_upload.take().is_some()
+            && let Some(handle) = &preview.image_handle
+            && let Some(mut image) = images.get_mut(handle)
+            && let Some(data) = image.data.as_mut()
+        {
+            data.fill(0);
+        }
         return;
     }
     let Some(frame) = latest.frame.as_ref() else {
@@ -404,18 +410,6 @@ pub(crate) fn update_preview_texture_system(
         preview.image_handle = Some(images.add(image));
     }
     *last_upload = Some(now);
-}
-
-/// Registers the reusable preview image with egui once it exists.
-pub(crate) fn register_preview_texture_system(
-    preview: Res<PreviewState>,
-    mut textures: ResMut<EguiUserTextures>,
-) {
-    if let Some(handle) = preview.image_handle.as_ref()
-        && textures.image_id(handle.id()).is_none()
-    {
-        textures.add_image(EguiTextureHandle::Weak(handle.id()));
-    }
 }
 
 fn preview_image(frame: &VideoFrame) -> Option<Image> {
@@ -802,28 +796,5 @@ mod preview_tests {
             .get(handle.id())
             .expect("throttled image remains registered");
         assert_eq!(image.data.as_ref().expect("image data"), &[10, 20, 30, 255]);
-    }
-
-    #[test]
-    fn preview_handle_is_registered_for_egui() {
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>()
-            .init_resource::<PreviewState>()
-            .init_resource::<EguiUserTextures>()
-            .add_systems(Update, register_preview_texture_system);
-        let handle = app
-            .world_mut()
-            .resource_mut::<Assets<Image>>()
-            .add(preview_image(&rgb_frame()).expect("valid preview image"));
-        app.world_mut().resource_mut::<PreviewState>().image_handle = Some(handle.clone());
-
-        app.update();
-
-        assert!(
-            app.world()
-                .resource::<EguiUserTextures>()
-                .image_id(handle.id())
-                .is_some()
-        );
     }
 }

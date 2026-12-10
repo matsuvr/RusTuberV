@@ -115,11 +115,10 @@ pub fn poll_file_dialog(
 /// Accept the first dropped VRM file as a license review request.
 pub fn handle_dropped_files(
     actions: &mut ActionQueue,
-    ctx: &bevy_egui::egui::Context,
+    events: impl IntoIterator<Item = PathBuf>,
     ui_state: &mut super::UiState,
 ) {
-    for event in ctx.input(|input| input.raw.dropped_files.clone()) {
-        let path_buf = event.path().to_path_buf();
+    for path_buf in events {
         if let Some(ext) = path_buf.extension()
             && ext.to_string_lossy().to_lowercase() == "vrm"
         {
