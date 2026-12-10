@@ -80,7 +80,7 @@ pub struct UiShellPlugin;
 impl Plugin for UiShellPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin)
-            .insert_resource(ClearColor(Color::srgb_u8(43, 44, 47)))
+            .insert_resource(ClearColor(super::studio::AVATAR_BACKGROUND))
             .init_resource::<super::landmarks::LandmarkImage>()
             .init_resource::<UiState>()
             .init_resource::<RetainedView>()
@@ -124,6 +124,10 @@ impl Plugin for UiShellPlugin {
                 )
                     .chain()
                     .before(CameraInputSet),
+            )
+            .add_systems(
+                PostUpdate,
+                super::widgets::position_dropdown.after(bevy::ui::UiSystems::Layout),
             );
     }
 }
@@ -283,7 +287,11 @@ fn sync_images(
 fn transition(
     time: Res<Time>,
     mut state: ResMut<UiState>,
-    mut workspace: Query<(&mut UiTransform, &mut Visibility, &ComputedNode), With<Workspace>>,
+    mut workspace: Query<
+        (&mut UiTransform, &mut Visibility, &ComputedNode),
+        (With<Workspace>, Without<SettingsControl>),
+    >,
+    mut settings: Query<(&mut UiTransform, &mut Visibility), With<SettingsControl>>,
     mut output: Option<ResMut<AvatarOutputState>>,
     vm: Res<UiViewModel>,
 ) {
@@ -297,12 +305,12 @@ fn transition(
     if progress != state.avatar_only_progress {
         state.avatar_only_progress = progress;
     }
-    let eased = progress * progress * (3. - 2. * progress);
+    let eased = progress * progress;
     for (mut transform, mut visibility, node) in &mut workspace {
         let logical = node.size() * node.inverse_scale_factor;
         let translation = Val2::px(
             (logical.x * 0.5 - 36.) * eased,
-            (-logical.y * 0.5 + 32.) * eased,
+            (-logical.y * 0.5 + 36.) * eased,
         );
         if transform.translation != translation {
             transform.translation = translation;
@@ -318,6 +326,20 @@ fn transition(
         };
         if *visibility != next {
             *visibility = next;
+        }
+    }
+    for (mut transform, mut visibility) in &mut settings {
+        let next = if progress > 0. {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != next {
+            *visibility = next;
+        }
+        let scale = Vec2::splat(0.75 + 0.25 * eased);
+        if transform.scale != scale {
+            transform.scale = scale;
         }
     }
     if let Some(output) = output.as_deref_mut() {

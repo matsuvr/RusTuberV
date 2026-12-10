@@ -4,6 +4,7 @@ use crate::{
     actions::{ModelActionTarget, UiAction},
     settings::UiLanguage,
 };
+use bevy::a11y::AccessibilityNode;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -12,6 +13,18 @@ use bevy::ui_widgets::{
     self as widgets, ScrollArea, Slider, SliderRange, SliderThumb, SliderValue,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) const fn gray(value: u8) -> Color {
+    Color::srgb_u8(value, value, value)
+}
+pub(crate) const SELECTION_FILL: Color = Color::srgb_u8(144, 209, 255);
+pub(crate) const SELECTION_TEXT: Color = Color::srgb_u8(0, 83, 125);
+
+#[derive(Component)]
+pub(crate) struct SettingsControl;
+
+#[derive(Component)]
+pub(crate) struct DropdownPopup(String);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum UiCommand {
@@ -56,6 +69,7 @@ pub(crate) enum Kind {
     Tab(crate::ui_model::Pane),
     Tabs,
     Modal,
+    Popup(String),
     Barrier,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +80,8 @@ pub(crate) struct Spec {
     pub label: String,
     pub kind: Kind,
     pub color: Color,
+    pub ink: Color,
+    pub border: Color,
     pub scroll: bool,
 }
 #[derive(Default)]
@@ -79,12 +95,30 @@ impl View {
             parent: parent.into(),
             node,
             color,
+            ink: gray(80),
+            border: gray(190),
             label: String::new(),
             kind: Kind::Container,
             scroll: false,
         });
     }
     pub fn text(&mut self, key: &str, parent: &str, label: impl Into<String>, size: f32) {
+        self.ink(
+            key,
+            parent,
+            label,
+            if size == 14. { 13. } else { size },
+            gray(80),
+        );
+    }
+    pub fn ink(
+        &mut self,
+        key: &str,
+        parent: &str,
+        label: impl Into<String>,
+        size: f32,
+        ink: Color,
+    ) {
         self.specs.push(Spec {
             key: key.into(),
             parent: parent.into(),
@@ -97,6 +131,8 @@ impl View {
             label: label.into(),
             kind: Kind::Text(size),
             color: Color::NONE,
+            ink,
+            border: Color::NONE,
             scroll: false,
         });
     }
@@ -112,21 +148,21 @@ impl View {
             key: key.into(),
             parent: parent.into(),
             node: Node {
-                min_height: px(32),
-                border_radius: BorderRadius::all(px(8)),
-                padding: UiRect::axes(px(10), px(7)),
+                min_height: px(22),
+                border_radius: BorderRadius::all(px(2)),
+                padding: UiRect::axes(px(5), px(2)),
                 border: UiRect::all(px(1)),
                 flex_shrink: 0.,
+                max_width: percent(100),
+                align_self: AlignSelf::Start,
                 align_items: AlignItems::Center,
                 ..default()
             },
             label: label.into(),
             kind: Kind::Button(command, enabled),
-            color: if enabled {
-                Color::srgb_u8(245, 245, 247)
-            } else {
-                Color::srgb_u8(230, 230, 232)
-            },
+            color: if enabled { gray(230) } else { gray(241) },
+            ink: if enabled { gray(60) } else { gray(145) },
+            border: Color::NONE,
             scroll: false,
         });
     }
@@ -160,26 +196,50 @@ impl View {
             "page",
             Node {
                 width: percent(100),
-                padding: UiRect::all(px(16)),
+                padding: UiRect {
+                    top: px(20),
+                    ..UiRect::all(px(16))
+                },
+                margin: UiRect::top(px(12)),
                 border: UiRect::all(px(1)),
-                row_gap: px(10),
+                border_radius: BorderRadius::all(px(10)),
+                row_gap: px(5),
                 flex_direction: FlexDirection::Column,
                 flex_shrink: 0.,
                 ..default()
             },
             Color::WHITE,
         );
-        self.text(&format!("{key}/title"), key, title, 18.);
+        if let Some(spec) = self.specs.last_mut() {
+            spec.border = gray(220);
+        }
+        self.ink(&format!("{key}/title"), key, title, 17., Color::BLACK);
+        if let Some(spec) = self.specs.last_mut() {
+            spec.node.margin = UiRect::bottom(px(15));
+        }
     }
     pub fn dropdown(&mut self, key: &str, parent: &str, label: &str, enabled: bool) {
-        self.button(
+        self.button(key, parent, label, UiCommand::Dropdown(key.into()), enabled);
+        if let Some(spec) = self.specs.last_mut() {
+            spec.node.justify_content = JustifyContent::SpaceBetween;
+            spec.node.column_gap = px(8);
+        }
+    }
+    pub fn row(&mut self, key: &str, parent: &str) {
+        self.container(
             key,
             parent,
-            format!("{label} v"),
-            UiCommand::Dropdown(key.into()),
-            enabled,
+            Node {
+                align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: px(8),
+                row_gap: px(3),
+                ..default()
+            },
+            Color::NONE,
         );
     }
+
     pub fn slider(
         &mut self,
         key: &str,
@@ -189,33 +249,49 @@ impl View {
         value: f32,
         range: std::ops::RangeInclusive<f32>,
     ) {
-        self.text(
-            &format!("{key}/label"),
-            parent,
-            format!("{label}: {value:.2}"),
-            14.,
-        );
+        let row = format!("{key}/row");
+        let degrees = matches!(binding.field, 0 | 4);
+        self.row(&row, parent);
         self.specs.push(Spec {
             key: key.into(),
-            parent: parent.into(),
+            parent: row.clone(),
             label: String::new(),
             node: Node {
-                width: percent(100),
-                height: px(28),
-                border: UiRect::all(px(1)),
+                width: px(100),
+                height: px(18),
+                align_items: AlignItems::Center,
                 ..default()
             },
-            color: Color::srgb_u8(225, 225, 230),
+            color: Color::NONE,
+            ink: gray(80),
+            border: Color::NONE,
             kind: Kind::Slider(binding, value, *range.start(), *range.end()),
             scroll: false,
         });
+        let formatted = if degrees {
+            format!("{value:.0}")
+        } else {
+            format!("{value:.2}")
+        };
+        self.text(&format!("{key}/value"), &row, formatted, 13.);
+        if let Some(spec) = self.specs.last_mut() {
+            spec.node.width = px(40);
+            spec.node.min_height = px(23);
+            spec.node.padding = UiRect::top(px(3));
+            spec.node.border_radius = BorderRadius::all(px(2));
+            spec.color = gray(230);
+        }
+        self.text(&format!("{key}/label"), &row, label, 13.);
+        if let Some(spec) = self.specs.last_mut() {
+            spec.node.min_width = px(140);
+        }
     }
 }
 
 pub(crate) fn column() -> Node {
     Node {
         flex_direction: FlexDirection::Column,
-        row_gap: px(8),
+        row_gap: px(3),
         ..default()
     }
 }
@@ -278,7 +354,7 @@ impl RetainedView {
                     BackgroundColor(spec.color),
                     StudioSurface,
                     Hovered::default(),
-                    BorderColor::all(Color::srgb_u8(216, 216, 220)),
+                    BorderColor::all(spec.border),
                 ));
                 if let Some((parent, _)) = self.entries.get(&spec.parent) {
                     commands.entity(*parent).add_child(entity);
@@ -303,14 +379,23 @@ impl RetainedView {
                 if old.color != spec.color {
                     commands.entity(entity).insert(BackgroundColor(spec.color));
                 }
+                if old.border != spec.border {
+                    commands
+                        .entity(entity)
+                        .insert(BorderColor::all(spec.border));
+                }
             }
             match &spec.kind {
                 Kind::Text(size) => {
                     commands.entity(entity).insert((
                         Text::new(&spec.label),
-                        TextLayout::linebreak(LineBreak::WordOrCharacter),
+                        if spec.key.ends_with("/value") {
+                            TextLayout::new(Justify::Center, LineBreak::NoWrap)
+                        } else {
+                            TextLayout::linebreak(LineBreak::WordOrCharacter)
+                        },
                         fonts.text(language, *size),
-                        TextColor(Color::srgb_u8(35, 35, 40)),
+                        TextColor(spec.ink),
                         Pickable::IGNORE,
                     ));
                 }
@@ -325,17 +410,36 @@ impl RetainedView {
                     } else {
                         commands.entity(entity).insert(InteractionDisabled);
                     }
-                    if fresh {
+                    if matches!(command, UiCommand::Controls) {
+                        if fresh {
+                            commands.entity(entity).insert((
+                                SettingsControl,
+                                Visibility::Hidden,
+                                GlobalZIndex(5),
+                                BoxShadow::new(
+                                    Color::srgba_u8(0, 0, 0, 80),
+                                    px(0),
+                                    px(3),
+                                    px(0),
+                                    px(10),
+                                ),
+                            ));
+                            settings_glyph(commands, entity);
+                        }
+                    } else if fresh {
                         let child = commands
                             .spawn((
                                 Text::new(&spec.label),
                                 TextLayout::linebreak(LineBreak::WordOrCharacter),
-                                fonts.text(language, 14.),
-                                TextColor(Color::srgb_u8(35, 35, 40)),
+                                fonts.text(language, 13.),
+                                TextColor(spec.ink),
                                 Pickable::IGNORE,
                             ))
                             .id();
                         commands.entity(entity).add_child(child);
+                        if matches!(command, UiCommand::Dropdown(_)) {
+                            dropdown_arrow(commands, entity);
+                        }
                     }
                 }
                 Kind::Toggle(command, checked) => {
@@ -370,8 +474,8 @@ impl RetainedView {
                             .spawn((
                                 Text::new(&spec.label),
                                 TextLayout::linebreak(LineBreak::WordOrCharacter),
-                                fonts.text(language, 14.),
-                                TextColor(Color::srgb_u8(35, 35, 40)),
+                                fonts.text(language, 13.),
+                                TextColor(spec.ink),
                                 Pickable::IGNORE,
                             ))
                             .id();
@@ -387,20 +491,35 @@ impl RetainedView {
                         TabIndex(0),
                     ));
                     if fresh {
+                        let track = commands
+                            .spawn((
+                                Node {
+                                    width: percent(100),
+                                    height: px(4),
+                                    border_radius: BorderRadius::MAX,
+                                    ..default()
+                                },
+                                BackgroundColor(gray(230)),
+                                Pickable::IGNORE,
+                            ))
+                            .id();
                         let thumb = commands
                             .spawn((
                                 SliderThumb,
                                 Node {
                                     position_type: PositionType::Absolute,
-                                    width: px(18),
-                                    height: px(26),
-                                    border_radius: BorderRadius::all(px(9)),
+                                    width: px(12),
+                                    height: px(16),
+                                    top: px(1),
+                                    border_radius: BorderRadius::all(px(2)),
+                                    border: UiRect::all(px(1)),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgb_u8(0, 122, 255)),
+                                BackgroundColor(gray(230)),
+                                BorderColor::all(gray(105)),
                             ))
                             .id();
-                        commands.entity(entity).add_child(thumb);
+                        commands.entity(entity).add_children(&[track, thumb]);
                     }
                 }
                 Kind::Image(avatar) => {
@@ -428,14 +547,14 @@ impl RetainedView {
                             .spawn((
                                 Text::new(&spec.label),
                                 TextLayout::linebreak(LineBreak::WordOrCharacter),
-                                fonts.text(language, 14.),
-                                TextColor(Color::srgb_u8(35, 35, 40)),
+                                fonts.text(language, 13.),
+                                TextColor(spec.ink),
                                 Pickable::IGNORE,
                             ))
                             .id();
                         commands.entity(entity).add_child(child);
                     }
-                    if spec.color == Color::srgb_u8(213, 231, 255)
+                    if spec.color == SELECTION_FILL
                         && let Some((parent, _)) = self.entries.get(&spec.parent)
                     {
                         commands
@@ -453,6 +572,13 @@ impl RetainedView {
                 }
                 Kind::Modal => {
                     commands.entity(entity).insert(widgets::ModalDialog);
+                }
+                Kind::Popup(anchor) => {
+                    commands.entity(entity).insert((
+                        widgets::ModalDialog,
+                        DropdownPopup(anchor.clone()),
+                        BoxShadow::new(Color::srgba_u8(0, 0, 0, 25), px(6), px(10), px(0), px(8)),
+                    ));
                 }
                 Kind::Barrier => {
                     commands
@@ -475,12 +601,69 @@ impl RetainedView {
     }
 }
 
+fn dropdown_arrow(commands: &mut Commands, button: Entity) {
+    commands.entity(button).with_children(|parent| {
+        parent.spawn((
+            Node {
+                flex_shrink: 0.,
+                border: UiRect {
+                    top: px(5),
+                    left: px(5),
+                    right: px(5),
+                    bottom: px(0),
+                },
+                ..default()
+            },
+            BorderColor {
+                top: gray(60),
+                ..BorderColor::all(Color::NONE)
+            },
+            Pickable::IGNORE,
+        ));
+    });
+}
+
+fn settings_glyph(commands: &mut Commands, button: Entity) {
+    let ink = BackgroundColor(Color::srgba_u8(255, 255, 255, 235));
+    commands.entity(button).with_children(|parent| {
+        for (dy, dx) in [(-6., -3.), (0., 4.), (6., -5.)] {
+            parent.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(9.),
+                    top: px(18.15 + dy),
+                    width: px(20),
+                    height: px(1.7),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                ink,
+                Pickable::IGNORE,
+            ));
+            parent.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(16.3 + dx),
+                    top: px(16.3 + dy),
+                    width: px(5.4),
+                    height: px(5.4),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                ink,
+                Pickable::IGNORE,
+            ));
+        }
+    });
+}
+
 // Text children are updated in place. No despawn/respawn on status or language changes.
 pub(crate) fn sync_button_labels(
     view: Res<RetainedView>,
     fonts: Res<UiFonts>,
-    mut text: Query<(&mut Text, &mut TextFont)>,
+    mut text: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
     children: Query<&Children>,
+    mut controls: Query<&mut AccessibilityNode, With<SettingsControl>>,
 ) {
     if !view.is_changed() {
         return;
@@ -495,13 +678,19 @@ pub(crate) fn sync_button_labels(
         ) {
             continue;
         }
+        if let Ok(mut accessible) = controls.get_mut(*entity) {
+            accessible.0.set_label(spec.label.clone());
+        }
         if let Ok(children) = children.get(*entity) {
             for child in children {
-                if let Ok((mut text, mut font)) = text.get_mut(*child) {
+                if let Ok((mut text, mut font, mut ink)) = text.get_mut(*child) {
                     if text.0 != spec.label {
                         text.0.clone_from(&spec.label);
                     }
-                    let next = fonts.text(language, 14.);
+                    if ink.0 != spec.ink {
+                        ink.0 = spec.ink;
+                    }
+                    let next = fonts.text(language, 13.);
                     if *font != next {
                         *font = next;
                     }
@@ -510,6 +699,42 @@ pub(crate) fn sync_button_labels(
         }
     }
 }
+pub(crate) fn position_dropdown(
+    view: Res<RetainedView>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    anchors: Query<(&ComputedNode, &UiGlobalTransform)>,
+    mut popups: Query<(&DropdownPopup, &ComputedNode, &mut Node)>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    for (popup, popup_size, mut node) in &mut popups {
+        let Some((anchor, _)) = view.entries.get(&popup.0) else {
+            continue;
+        };
+        let Ok((bounds, transform)) = anchors.get(*anchor) else {
+            continue;
+        };
+        let scale = bounds.inverse_scale_factor;
+        let center = transform.translation * scale;
+        let anchor_size = bounds.size() * scale;
+        let popup_height = popup_size.size().y * popup_size.inverse_scale_factor;
+        let width = anchor_size.x.max(160.).min(window.width());
+        let left = px((center.x - anchor_size.x / 2.).clamp(0., (window.width() - width).max(0.)));
+        let below = center.y + anchor_size.y / 2.;
+        let top = px(if below + popup_height <= window.height() {
+            below
+        } else {
+            (center.y - anchor_size.y / 2. - popup_height).max(0.)
+        });
+        if node.left != left || node.top != top || node.width != px(width) {
+            node.left = left;
+            node.top = top;
+            node.width = px(width);
+        }
+    }
+}
+
 pub(crate) fn sync_slider_thumbs(
     sliders: Query<(&SliderValue, &SliderRange, &ComputedNode, &Children)>,
     mut thumbs: Query<&mut Node, With<SliderThumb>>,
@@ -518,7 +743,7 @@ pub(crate) fn sync_slider_thumbs(
         for child in children {
             if let Ok(mut node) = thumbs.get_mut(*child) {
                 let width = computed.size().x * computed.inverse_scale_factor;
-                let left = px((width - 18.).max(0.) * range.thumb_position(value.0));
+                let left = px((width - 12.).max(0.) * range.thumb_position(value.0));
                 if node.left != left {
                     node.left = left;
                 }
@@ -593,7 +818,7 @@ mod tests {
         let content = app
             .world()
             .resource::<RetainedView>()
-            .entity("content")
+            .entity("settings-scroll")
             .unwrap();
         app.world_mut()
             .entity_mut(content)
@@ -610,6 +835,88 @@ mod tests {
         let mut roots = app.world_mut().query::<&UiTargetCamera>();
         assert!(roots.iter(app.world()).all(|target| target.0 == camera));
     }
+    #[test]
+    fn wheel_over_the_avatar_leaves_settings_scroll_unchanged_in_both_layouts() {
+        use bevy::input::{
+            mouse::{MouseScrollPixelsPerLine, MouseScrollUnit},
+            touch::TouchPhase,
+        };
+        use bevy::picking::{
+            backend::HitData,
+            events::{Pointer, PointerScroll},
+            pointer::{Location, PointerId},
+        };
+
+        let mut app = app();
+        app.init_resource::<MouseScrollPixelsPerLine>()
+            .add_plugins(widgets::ScrollAreaPlugin);
+        let window = app.world_mut().spawn(Window::default()).id();
+        let pointer = Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: bevy::camera::NormalizedRenderTarget::Window(
+                    bevy::window::WindowRef::Entity(window)
+                        .normalize(Some(window))
+                        .unwrap(),
+                ),
+                position: Vec2::ZERO,
+            },
+        );
+        let mut vm = UiViewModel::default();
+        vm.avatar.is_ready = true;
+        let state = UiState::default();
+        for width in [1280., 800.] {
+            draw(&mut app, &vm, &state, width);
+            let retained = app.world().resource::<RetainedView>();
+            let monitor = retained.entity("avatar-image").unwrap();
+            let page = retained.entity("settings-scroll").unwrap();
+            let mut ancestor = app.world().get::<ChildOf>(monitor);
+            while let Some(parent) = ancestor {
+                assert!(app.world().get::<ScrollArea>(parent.parent()).is_none());
+                ancestor = app.world().get::<ChildOf>(parent.parent());
+            }
+            assert_eq!(
+                app.world().get::<BackgroundColor>(monitor).unwrap().0,
+                studio::AVATAR_BACKGROUND
+            );
+            if width == 1280. {
+                assert_eq!(app.world().get::<Node>(page).unwrap().height, px(900.));
+            }
+            app.world_mut().entity_mut(page).insert((
+                ScrollPosition::default(),
+                ComputedNode {
+                    size: Vec2::splat(200.),
+                    content_size: Vec2::new(200., 800.),
+                    inverse_scale_factor: 1.,
+                    ..default()
+                },
+            ));
+            for unit in [MouseScrollUnit::Line, MouseScrollUnit::Pixel] {
+                let scroll = |entity| PointerScroll {
+                    entity,
+                    pointer: pointer.clone(),
+                    unit,
+                    x: 0.,
+                    y: -1.,
+                    hit: HitData::new(window, 0., None, None),
+                    phase: TouchPhase::Moved,
+                };
+                let old = app.world().get::<ScrollPosition>(page).unwrap().y;
+                app.world_mut().trigger(scroll(monitor));
+                assert_eq!(
+                    app.world().get::<ScrollPosition>(page).unwrap().y,
+                    old,
+                    "{width}, {unit:?}"
+                );
+                app.world_mut().trigger(scroll(page));
+                assert!(
+                    app.world().get::<ScrollPosition>(page).unwrap().y > old,
+                    "{width}, {unit:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn pane_changes_resize_without_replacing_the_workspace_or_camera_preview() {
         let mut app = app();
@@ -677,7 +984,7 @@ mod tests {
                     &vm,
                     &UiState::default(),
                     language,
-                    831.,
+                    832.,
                     600.,
                     false,
                     &DiagnosticsSnapshot::default(),
@@ -729,7 +1036,7 @@ mod tests {
             assert!(
                 view.specs
                     .iter()
-                    .any(|s| s.key == "review" && s.scroll && matches!(s.kind, Kind::Modal))
+                    .any(|s| s.key == "review" && matches!(s.kind, Kind::Modal))
             );
         }
     }
@@ -821,15 +1128,22 @@ pub(crate) fn sync_focus_style(
     focus: Res<bevy::input_focus::InputFocus>,
     visible: Res<bevy::input_focus::InputFocusVisible>,
     mut buttons: Query<
-        (Entity, &Hovered, Has<InteractionDisabled>, &mut BorderColor),
+        (
+            Entity,
+            Has<InteractionDisabled>,
+            Has<SettingsControl>,
+            &mut BorderColor,
+        ),
         With<ClickCommand>,
     >,
 ) {
-    for (entity, hovered, disabled, mut border) in &mut buttons {
-        let color = if !disabled && (hovered.0 || (visible.0 && focus.get() == Some(entity))) {
+    for (entity, disabled, settings, mut border) in &mut buttons {
+        let color = if !disabled && visible.0 && focus.get() == Some(entity) {
             Color::srgb_u8(0, 122, 255)
+        } else if settings {
+            Color::srgba_u8(255, 255, 255, 50)
         } else {
-            Color::srgb_u8(216, 216, 220)
+            Color::NONE
         };
         let next = BorderColor::all(color);
         if *border != next {

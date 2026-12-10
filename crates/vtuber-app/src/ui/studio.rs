@@ -92,186 +92,173 @@ pub(super) fn view(
     state: &UiState,
     lang: UiLanguage,
     width: f32,
-    _height: f32,
+    height: f32,
     dialog: bool,
     diagnostics: &DiagnosticsSnapshot,
     error: Option<&ErrorPresentation>,
 ) -> View {
     let mut v = View::default();
+    let sidebar =
+        width >= SIDEBAR_WIDTH + MIN_SETTINGS_WIDTH + MIN_MONITOR_WIDTH + PANEL_PADDING * 2.;
     v.container(
         "workspace",
         "",
         Node {
             width: percent(100),
-            height: percent(100),
-            flex_direction: if width >= 832. {
+            height: px(height),
+            flex_direction: if sidebar {
                 FlexDirection::Row
             } else {
                 FlexDirection::Column
             },
             ..default()
         },
-        Color::srgb_u8(242, 242, 247),
+        gray(247),
     );
-    v.container(
-        "navigation",
-        "workspace",
-        Node {
-            width: if width >= 832. { px(200) } else { percent(100) },
-            padding: UiRect::all(px(12)),
-            flex_shrink: 0.,
-            ..column()
-        },
-        Color::srgb_u8(250, 250, 252),
-    );
-    v.container(
-        "tabs",
-        "navigation",
-        Node {
-            flex_direction: if width >= 832. {
-                FlexDirection::Column
-            } else {
-                FlexDirection::Row
-            },
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: px(4),
-            row_gap: px(4),
-            ..default()
-        },
-        Color::NONE,
-    );
-    if let Some(spec) = v.specs.last_mut() {
-        spec.kind = Kind::Tabs;
-    }
-    for pane in DESTINATIONS {
-        let key = format!("tab/{pane:?}");
-        v.button(
-            &key,
-            "tabs",
-            t(lang, title(pane)),
-            UiCommand::Action(UiAction::SwitchPane(pane)),
-            true,
-        );
-        if let Some(spec) = v.specs.last_mut() {
-            spec.kind = Kind::Tab(pane);
-            if pane == vm.pane {
-                spec.color = Color::srgb_u8(213, 231, 255);
-            }
-        }
-    }
-    v.container(
-        "languages",
-        "navigation",
-        Node {
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: px(4),
-            row_gap: px(4),
-            ..default()
-        },
-        Color::NONE,
-    );
-    for (language, label) in [
-        (UiLanguage::Ja, "日本語"),
-        (UiLanguage::En, "ENGLISH"),
-        (UiLanguage::Zh, "中文"),
-        (UiLanguage::Ko, "한국어"),
-    ] {
-        v.action(
-            &format!("language/{language:?}"),
-            "languages",
-            label,
-            UiAction::SetLanguage(language),
-            true,
-        );
-    }
+    navigation(&mut v, vm.pane, state, lang, sidebar);
     v.container(
         "content",
         "workspace",
         Node {
             flex_grow: 1.,
+            flex_basis: px(0),
             min_width: px(0),
             min_height: px(0),
-            padding: UiRect::ZERO,
-            align_items: AlignItems::Start,
-            row_gap: px(16),
-            flex_direction: if width >= 832. {
-                FlexDirection::Row
+            flex_direction: if sidebar {
+                FlexDirection::RowReverse
             } else {
                 FlexDirection::Column
             },
-            overflow: Overflow::scroll_y(),
             ..default()
         },
         Color::NONE,
     );
-    if let Some(spec) = v.specs.last_mut() {
-        spec.scroll = true;
-    }
-    let monitor_width = if width >= 832. {
-        (width - 200. - 400.).clamp(232., 692.)
-    } else {
-        width - 32.
-    };
+    let monitor_width = (width - SIDEBAR_WIDTH - MIN_SETTINGS_WIDTH).clamp(
+        MIN_MONITOR_WIDTH + PANEL_PADDING * 2.,
+        MAX_MONITOR_WIDTH + PANEL_PADDING * 2.,
+    );
     v.container(
         "monitor",
         "content",
         Node {
-            width: if width >= 832. {
+            width: if sidebar {
                 px(monitor_width)
             } else {
                 percent(100)
             },
-            min_height: px(200),
-            align_self: AlignSelf::Start,
+            padding: UiRect {
+                top: px(PANEL_PADDING + 3.),
+                ..UiRect::all(px(PANEL_PADDING))
+            },
+            row_gap: px(6),
             flex_shrink: 0.,
-            padding: UiRect::all(px(16)),
             ..column()
         },
-        Color::srgb_u8(246, 246, 248),
+        gray(250),
+    );
+    v.ink(
+        "monitor-title",
+        "monitor",
+        t(lang, "Avatar preview"),
+        14.,
+        Color::BLACK,
     );
     v.container(
         "avatar-image",
         "monitor",
         Node {
-            width: percent(100),
+            width: if sidebar {
+                percent(100)
+            } else {
+                px(MIN_MONITOR_WIDTH)
+            },
+            max_width: percent(100),
+            display: if vm.avatar.is_ready {
+                Display::Flex
+            } else {
+                Display::None
+            },
+            margin: UiRect::top(px(6)),
             aspect_ratio: Some(16. / 9.),
+            border_radius: BorderRadius::all(px(8)),
+            flex_shrink: 0.,
             ..default()
         },
-        Color::NONE,
+        AVATAR_BACKGROUND,
     );
     if let Some(spec) = v.specs.last_mut() {
         spec.kind = Kind::Image(true);
     }
-    v.text(
-        "monitor-help",
-        "monitor",
-        t(
-            lang,
-            "Left-drag to orbit, right-drag to pan, and scroll to zoom.",
-        ),
-        12.,
-    );
     if vm.avatar.is_ready {
-        v.text(
+        v.ink(
+            "monitor-help",
+            "monitor",
+            t(
+                lang,
+                "Left-drag to orbit, right-drag to pan, and scroll to zoom.",
+            ),
+            12.,
+            gray(85),
+        );
+        if let Some(spec) = v.specs.last_mut() {
+            spec.node.margin = UiRect::top(px(7));
+        }
+        v.ink(
             "monitor-full-screen-help",
             "monitor",
             t(lang, "Click to show the avatar full screen"),
             12.,
+            gray(85),
+        );
+    } else {
+        v.text(
+            "monitor-status",
+            "monitor",
+            avatar_label(vm.avatar.lifecycle, lang),
+            14.,
         );
     }
     v.container(
-        "page",
+        "settings-scroll",
         "content",
         Node {
             flex_grow: 1.,
-            width: if width >= 832. { px(400) } else { percent(100) },
+            flex_basis: px(0),
             min_width: px(0),
-            padding: UiRect::all(px(16)),
+            min_height: px(0),
+            height: if sidebar { px(height) } else { Val::Auto },
+            overflow: Overflow::scroll_y(),
+            ..column()
+        },
+        gray(247),
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.scroll = true;
+    }
+    v.container(
+        "page",
+        "settings-scroll",
+        Node {
+            width: percent(100),
+            padding: UiRect {
+                top: px(PANEL_PADDING + 5.),
+                ..UiRect::all(px(PANEL_PADDING))
+            },
+            flex_shrink: 0.,
             ..column()
         },
         Color::NONE,
     );
-    v.text("page-title", "page", t(lang, title(vm.pane)), 23.);
+    v.ink(
+        "page-title",
+        "page",
+        t(lang, title(vm.pane)),
+        26.,
+        Color::BLACK,
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.node.margin = UiRect::bottom(px(5));
+    }
     if let Some(error) = error {
         v.text("error", "page", &error.user_message, 14.);
         v.action(
@@ -326,17 +313,211 @@ pub(super) fn view(
         }
         Pane::OssLicenses => licenses(&mut v, state, lang),
     }
-    v.button("controls", "", "F1", UiCommand::Controls, true);
+    v.button(
+        "controls",
+        "",
+        format!("{} (F1)", t(lang, "Settings")),
+        UiCommand::Controls,
+        true,
+    );
     if let Some(spec) = v.specs.last_mut() {
-        spec.node.position_type = PositionType::Absolute;
-        spec.node.top = px(16);
-        spec.node.right = px(16);
+        spec.color = Color::srgb_u8(0, 122, 255);
+        spec.border = Color::srgba_u8(255, 255, 255, 50);
+        spec.node = Node {
+            position_type: PositionType::Absolute,
+            top: px(16),
+            right: px(16),
+            width: px(40),
+            height: px(40),
+            border_radius: BorderRadius::MAX,
+            border: UiRect::all(px(1)),
+            ..default()
+        };
     }
     if let Some(review) = &vm.avatar_import_review.review {
-        review_modal(&mut v, review, vm.avatar_import_review.accepted, lang);
+        review_modal(
+            &mut v,
+            review,
+            vm.avatar_import_review.accepted,
+            lang,
+            height,
+        );
     }
     v
 }
+pub(super) const AVATAR_BACKGROUND: Color = Color::srgb_u8(43, 44, 47);
+const SIDEBAR_WIDTH: f32 = 200.;
+const MIN_SETTINGS_WIDTH: f32 = 400.;
+const MIN_MONITOR_WIDTH: f32 = 200.;
+const MAX_MONITOR_WIDTH: f32 = 660.;
+const PANEL_PADDING: f32 = 16.;
+
+fn navigation(v: &mut View, pane: Pane, state: &UiState, lang: UiLanguage, sidebar: bool) {
+    v.container(
+        "navigation",
+        "workspace",
+        Node {
+            width: if sidebar {
+                px(SIDEBAR_WIDTH)
+            } else {
+                percent(100)
+            },
+            padding: UiRect::all(px(PANEL_PADDING)),
+            border: if sidebar {
+                UiRect::right(px(1))
+            } else {
+                UiRect::ZERO
+            },
+            flex_shrink: 0.,
+            flex_direction: if sidebar {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
+            flex_wrap: if sidebar {
+                FlexWrap::NoWrap
+            } else {
+                FlexWrap::Wrap
+            },
+            column_gap: px(8),
+            row_gap: px(4),
+            ..default()
+        },
+        gray(242),
+    );
+    if sidebar {
+        v.container(
+            "tabs",
+            "navigation",
+            Node {
+                flex_grow: 1.,
+                min_height: px(0),
+                padding: UiRect::top(px(12)),
+                overflow: Overflow::scroll_y(),
+                ..column()
+            },
+            Color::NONE,
+        );
+        if let Some(spec) = v.specs.last_mut() {
+            spec.kind = Kind::Tabs;
+            spec.scroll = true;
+        }
+        for destination in DESTINATIONS {
+            v.action(
+                &format!("tab/{destination:?}"),
+                "tabs",
+                t(lang, title(destination)),
+                UiAction::SwitchPane(destination),
+                true,
+            );
+            if let Some(spec) = v.specs.last_mut() {
+                spec.kind = Kind::Tab(destination);
+                spec.node.width = percent(100);
+                spec.node.min_height = px(30);
+                spec.node.border = UiRect::ZERO;
+                spec.node.justify_content = JustifyContent::Center;
+                spec.color = if pane == destination {
+                    SELECTION_FILL
+                } else {
+                    Color::NONE
+                };
+                if pane == destination {
+                    spec.ink = SELECTION_TEXT;
+                }
+            }
+        }
+    } else {
+        let key = "compact-navigation";
+        v.dropdown(key, "navigation", t(lang, title(pane)), true);
+        if state.dropdown.as_deref() == Some(key) {
+            options(v, key);
+            for destination in DESTINATIONS {
+                v.action(
+                    &format!("compact-option/{destination:?}"),
+                    "compact-navigation/options",
+                    t(lang, title(destination)),
+                    UiAction::SwitchPane(destination),
+                    true,
+                );
+            }
+        }
+    }
+    v.container(
+        "languages",
+        "navigation",
+        Node {
+            flex_direction: if sidebar {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
+            flex_wrap: if sidebar {
+                FlexWrap::NoWrap
+            } else {
+                FlexWrap::Wrap
+            },
+            flex_shrink: 0.,
+            padding: if sidebar {
+                UiRect {
+                    top: px(11),
+                    bottom: px(14),
+                    ..UiRect::ZERO
+                }
+            } else {
+                UiRect::ZERO
+            },
+            border: if sidebar {
+                UiRect::top(px(1))
+            } else {
+                UiRect::ZERO
+            },
+            column_gap: px(4),
+            row_gap: px(3),
+            ..default()
+        },
+        Color::NONE,
+    );
+    if sidebar {
+        v.ink(
+            "language-title",
+            "languages",
+            t(lang, "Display language"),
+            12.,
+            gray(85),
+        );
+    }
+    for (language, label) in [
+        (UiLanguage::Ja, "日本語"),
+        (UiLanguage::En, "ENGLISH"),
+        (UiLanguage::Zh, "中文"),
+        (UiLanguage::Ko, "한국어"),
+    ] {
+        v.action(
+            &format!("language/{language:?}"),
+            "languages",
+            label,
+            UiAction::SetLanguage(language),
+            true,
+        );
+        if let Some(spec) = v.specs.last_mut() {
+            spec.node.justify_content = JustifyContent::Center;
+            if sidebar {
+                spec.node.width = percent(100);
+                spec.node.min_height = px(24);
+            }
+            spec.node.border = UiRect::ZERO;
+            spec.color = if lang == language {
+                SELECTION_FILL
+            } else {
+                Color::NONE
+            };
+            if lang == language {
+                spec.ink = SELECTION_TEXT;
+            }
+        }
+    }
+}
+
 fn text(v: &mut View, key: &str, parent: &str, lang: UiLanguage, label: &str) {
     v.text(key, parent, t(lang, label), 14.);
 }
@@ -375,12 +556,9 @@ fn options(v: &mut View, key: &str) {
             position_type: PositionType::Absolute,
             width: percent(100),
             height: percent(100),
-            padding: UiRect::all(px(24)),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
             ..default()
         },
-        Color::srgba(0., 0., 0., 0.15),
+        Color::NONE,
     );
     if let Some(spec) = v.specs.last_mut() {
         spec.kind = Kind::Barrier;
@@ -389,25 +567,26 @@ fn options(v: &mut View, key: &str) {
         &format!("{key}/options"),
         "dropdown-barrier",
         Node {
-            width: px(480),
-            max_width: percent(100),
-            max_height: percent(85),
-            padding: UiRect::all(px(12)),
+            position_type: PositionType::Absolute,
+            top: percent(100),
+            max_height: percent(60),
+            padding: UiRect::all(px(6)),
             border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)),
             overflow: Overflow::scroll_y(),
             ..column()
         },
-        Color::WHITE,
+        gray(248),
     );
     if let Some(spec) = v.specs.last_mut() {
-        spec.kind = Kind::Modal;
+        spec.kind = Kind::Popup(key.into());
         spec.scroll = true;
     }
 }
 fn camera(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage, dialog: bool) {
     v.section("model", t(lang, "Model"));
     if let Some(model) = &vm.avatar.imported_model {
-        v.text("model-name", "model", &model.name, 17.);
+        v.ink("model-name", "model", &model.name, 14., Color::BLACK);
         v.text(
             "model-version",
             "model",
@@ -431,12 +610,20 @@ fn camera(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage, dia
         UiCommand::Import,
         !dialog,
     );
-    text(
-        v,
+    if let Some(spec) = v.specs.last_mut() {
+        spec.color = Color::srgb_u8(0, 155, 255);
+        spec.ink = Color::WHITE;
+        spec.node.min_height = px(30);
+    }
+    v.ink(
         "drop-help",
         "model",
-        lang,
-        "VRM 0.x / 1.0. You can also drop a file into this window.",
+        t(
+            lang,
+            "VRM 0.x / 1.0. You can also drop a file into this window.",
+        ),
+        12.,
+        gray(85),
     );
     if vm.avatar.imported_model.is_some() {
         action(
@@ -468,6 +655,10 @@ fn camera(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage, dia
         .map(|c| c.name.as_str())
         .unwrap_or(t(lang, "Select camera"));
     v.dropdown("camera-select", "camera", label, true);
+    if let Some(spec) = v.specs.last_mut() {
+        spec.node.width = percent(100);
+        spec.node.max_width = px(360);
+    }
     if state.dropdown.as_deref() == Some("camera-select") {
         options(v, "camera-select");
         for (index, camera) in vm.camera.available_cameras.iter().enumerate() {
@@ -557,6 +748,16 @@ fn pose(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage) {
             UiAction::BeginCalibration,
             vm.can_calibrate(),
         );
+        if let Some(spec) = v.specs.last_mut() {
+            spec.node.min_height = px(30);
+            if vm.can_calibrate() {
+                spec.color = Color::srgb_u8(0, 155, 255);
+                spec.ink = Color::WHITE;
+            } else {
+                spec.color = Color::srgb_u8(180, 198, 221);
+                spec.ink = gray(175);
+            }
+        }
         if !vm.can_calibrate() {
             text(
                 v,
@@ -796,20 +997,32 @@ fn expressions(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage
                     .clone()
                     .unwrap_or_else(|| t(lang, "Unassigned").into())
             });
-        v.dropdown(
-            &key,
-            "expressions",
-            &format!(
-                "{}  {label} {}",
-                row.key.label(),
-                if row.selected {
-                    t(lang, "Selected")
-                } else {
-                    ""
-                }
-            ),
-            true,
+        let row_key = format!("{key}/row");
+        v.row(&row_key, "expressions");
+        v.ink(
+            &format!("{key}/key"),
+            &row_key,
+            row.key.label(),
+            14.,
+            Color::BLACK,
         );
+        if let Some(spec) = v.specs.last_mut() {
+            spec.node.width = px(28);
+        }
+        v.dropdown(&key, &row_key, &label, true);
+        if let Some(spec) = v.specs.last_mut() {
+            spec.node.width = px(320);
+            spec.node.flex_shrink = 1.;
+        }
+        if row.selected {
+            v.ink(
+                &format!("{key}/selected"),
+                &row_key,
+                t(lang, "Selected"),
+                12.,
+                gray(85),
+            );
+        }
         if state.dropdown.as_deref() == Some(&key) {
             options(v, &key);
             let parent = format!("{key}/options");
@@ -934,19 +1147,28 @@ fn output(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage) {
         "NDI® is a registered trademark of Vizrt NDI AB.",
         12.,
     );
+    v.row("ndi-actions", "ndi");
     action(
         v,
         "ndi-start",
-        "ndi",
+        "ndi-actions",
         lang,
         "Start NDI",
         UiAction::StartNdiOutput,
         vm.can_start_ndi_output() && vm.ndi_output.runtime_installed,
     );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.node.min_height = px(30);
+        if matches!(spec.kind, Kind::Button(_, true)) {
+            spec.color = Color::srgb_u8(0, 155, 255);
+            spec.ink = Color::WHITE;
+        }
+    }
+
     action(
         v,
         "ndi-stop",
-        "ndi",
+        "ndi-actions",
         lang,
         "Stop NDI",
         UiAction::StopNdiOutput,
@@ -1015,16 +1237,25 @@ fn output(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage) {
             "Send a transparent avatar to OBS on this PC. Add Spout2 Capture and set Composite Mode to Premultiplied Alpha."
         },
     );
+    v.row("local-output-actions", "local-output");
     v.action(
         "local-start",
-        "local-output",
+        "local-output-actions",
         format!("{backend} {}", t(lang, "Start")),
         UiAction::StartSpoutOutput,
         !active && vm.can_reset_camera(),
     );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.node.min_height = px(30);
+        if matches!(spec.kind, Kind::Button(_, true)) {
+            spec.color = Color::srgb_u8(0, 155, 255);
+            spec.ink = Color::WHITE;
+        }
+    }
+
     v.action(
         "local-stop",
-        "local-output",
+        "local-output-actions",
         format!("{backend} {}", t(lang, "Stop")),
         UiAction::StopSpoutOutput,
         active,
@@ -1223,6 +1454,7 @@ fn review_modal(
     review: &crate::license_review::VrmLicenseReview,
     accepted: bool,
     lang: UiLanguage,
+    height: f32,
 ) {
     v.container(
         "review-barrier",
@@ -1233,10 +1465,10 @@ fn review_modal(
             height: percent(100),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            padding: UiRect::all(px(24)),
+            padding: UiRect::ZERO,
             ..default()
         },
-        Color::srgba(0., 0., 0., 0.4),
+        Color::srgba_u8(0, 0, 0, 100),
     );
     if let Some(spec) = v.specs.last_mut() {
         spec.kind = Kind::Barrier;
@@ -1245,21 +1477,50 @@ fn review_modal(
         "review",
         "review-barrier",
         Node {
-            width: px(680),
-            max_width: percent(100),
+            width: percent(80),
             max_height: percent(100),
-            padding: UiRect::all(px(24)),
-            overflow: Overflow::scroll_y(),
+            padding: UiRect::all(px(12)),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)),
+            row_gap: px(8),
             ..column()
         },
-        Color::WHITE,
+        gray(248),
     );
     if let Some(spec) = v.specs.last_mut() {
         spec.kind = Kind::Modal;
+    }
+    v.container(
+        "review-details",
+        "review",
+        Node {
+            max_height: px(height * 0.6),
+            overflow: Overflow::scroll_y(),
+            ..column()
+        },
+        Color::NONE,
+    );
+    if let Some(spec) = v.specs.last_mut() {
         spec.scroll = true;
     }
-    text(v, "review-title", "review", lang, "License review");
-    v.text("review-name", "review", &review.model_name, 22.);
+    v.ink(
+        "review-title",
+        "review-details",
+        t(lang, "License review"),
+        19.,
+        Color::BLACK,
+    );
+    v.text("review-name", "review-details", &review.model_name, 15.);
+    v.ink(
+        "review-generation",
+        "review-details",
+        match review.generation {
+            crate::import::VrmGeneration::Vrm0 => "VRM 0.x",
+            crate::import::VrmGeneration::Vrm1 => "VRM 1.0",
+        },
+        12.,
+        gray(85),
+    );
     let authors = review.authors.join(", ");
     let references = review.references.join("\n");
     for (key, label, value) in [
@@ -1305,13 +1566,13 @@ fn review_modal(
         if value.starts_with("https://") || value.starts_with("http://") {
             v.button(
                 &key,
-                "review",
+                "review-details",
                 format!("{label}: {value}"),
                 UiCommand::Link(value.into()),
                 true,
             );
         } else {
-            v.text(&key, "review", format!("{label}: {value}"), 14.);
+            v.text(&key, "review-details", format!("{label}: {value}"), 14.);
         }
     }
     v.toggle(
@@ -1323,10 +1584,21 @@ fn review_modal(
         },
         accepted,
     );
+    v.container(
+        "review-actions",
+        "review",
+        Node {
+            justify_content: JustifyContent::End,
+            align_items: AlignItems::Center,
+            column_gap: px(8),
+            ..default()
+        },
+        Color::NONE,
+    );
     action(
         v,
         "review-cancel",
-        "review",
+        "review-actions",
         lang,
         "Cancel",
         UiAction::CancelAvatarImportReview,
@@ -1335,12 +1607,19 @@ fn review_modal(
     action(
         v,
         "review-import",
-        "review",
+        "review-actions",
         lang,
         "Import",
         UiAction::AcceptAvatarImportReview,
         accepted,
     );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.node.min_height = px(30);
+        if accepted {
+            spec.color = Color::srgb_u8(0, 155, 255);
+            spec.ink = Color::WHITE;
+        }
+    }
 }
 
 fn avatar_label(state: AvatarLifecycleState, lang: UiLanguage) -> &'static str {
