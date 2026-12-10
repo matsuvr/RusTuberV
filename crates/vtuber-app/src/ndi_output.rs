@@ -2,7 +2,7 @@
 //!
 //! This module owns no sender handles in the UI model. It translates explicit
 //! UI intent into the `vtuber-ndi` controller, coordinates the avatar output
-//! resources, and publishes a small immutable snapshot for egui.
+//! resources, and publishes a small immutable snapshot for Bevy UI.
 
 use bevy::prelude::*;
 use vtuber_avatar::{AvatarOutputFrameSlot, AvatarOutputState};

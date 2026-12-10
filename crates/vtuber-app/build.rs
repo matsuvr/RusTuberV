@@ -370,8 +370,8 @@ dependencies = [
     fn the_manifest_license_expression_is_the_package_field() {
         let manifest = "\
 [package]
-name = \"egui\"
-version = \"0.35.0\"
+name = \"bevy_ui\"
+version = \"0.20.0\"
 license = \"MIT OR Apache-2.0\"
 ";
         assert_eq!(license_expression(manifest), "MIT OR Apache-2.0");

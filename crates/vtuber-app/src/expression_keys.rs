@@ -1,7 +1,7 @@
 //! Fixed 36-key expression assignment logic.
 //!
 //! Keys are physical main-row digits and letters shared by JIS/US layouts.
-//! The types here are pure data and pure transitions; Bevy key codes and egui
+//! The types here are pure data and pure transitions; Bevy key codes and Bevy UI
 //! events are converted by the UI layer, and persistence lives in
 //! [`crate::settings`].
 

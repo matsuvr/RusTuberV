@@ -1,64 +1,51 @@
-//! Bevy/egui integration. Domain workers keep their existing scheduling;
-//! layout and consent decisions live in studio and privacy respectively.
-
-use super::fonts::{UiFonts, configure_fonts};
-use super::privacy::{CameraPreviewConsent, CameraPreviewEvent, next_camera_preview_consent};
-use crate::actions::{ActionQueue, UiAction};
-use crate::diagnostics::DiagnosticsSnapshot;
-use crate::error_presenter::ErrorPresenter;
-use crate::preview::PreviewState;
-use crate::preview_landmarks::PreviewLandmarkState;
-use crate::settings::AppSettings;
-use crate::ui_model::{Pane, UiViewModel};
+//! Retained studio lifecycle, privacy and image bridges.
+use super::{
+    fonts::UiFonts,
+    privacy::{CameraPreviewConsent, CameraPreviewEvent, next_camera_preview_consent},
+    widgets::*,
+};
+use crate::{
+    actions::{ActionQueue, UiAction},
+    preview::PreviewState,
+    settings::AppSettings,
+    ui_model::{Pane, UiViewModel},
+};
 use bevy::prelude::*;
-use bevy_egui::{
-    EguiContexts, EguiGlobalSettings, EguiPostUpdateSet, EguiPrimaryContextPass,
-    PrimaryEguiContext, egui,
-};
+use bevy::window::{FileDragAndDrop, PrimaryWindow};
+use std::collections::BTreeSet;
 use vtuber_avatar::{
-    AvatarMotionMirror, AvatarOutputCamera, AvatarOutputState, AvatarOutputTarget,
-    AvatarViewportCamera, CameraInputSet, CameraPointerInputGate,
+    AvatarOutputCamera, AvatarOutputState, AvatarOutputTarget, AvatarViewportCamera,
+    CameraInputSet, CameraPointerInputGate,
 };
 
-/// Session-local UI state. Camera consent is deliberately never persisted.
-#[derive(Resource, Debug)]
+/// Session state; consent is never written to settings.
+#[derive(Resource, Debug, Clone)]
 pub struct UiState {
     pub(crate) controls_open: bool,
-    /// Avatar-only transition progress owned by egui: `0.0` is the full
-    /// workspace, `1.0` is avatar-only. Intermediate values mean the workspace
-    /// is collapsing (or expanding) and the monitor preview is expanding (or
-    /// collapsing) with it.
     pub(crate) avatar_only_progress: f32,
-    /// Last laid-out avatar monitor image rectangle, reused as the starting
-    /// rect of the next preview transition.
-    pub(crate) monitor_image_rect: Option<egui::Rect>,
-    /// Current preview input surface; reset on every UI pass.
-    pub(crate) monitor_pointer_hovered: bool,
-    pub(crate) monitor_input_size: Option<egui::Vec2>,
     pub(crate) camera_consent: CameraPreviewConsent,
     last_pane: Option<Pane>,
     pub(crate) import_requested: bool,
     pub(crate) looking_glass_selection: Option<crate::looking_glass::OutputPreferences>,
+    pub(crate) dropdown: Option<String>,
+    pub(crate) disclosures: BTreeSet<String>,
 }
-
 impl Default for UiState {
     fn default() -> Self {
         Self {
             controls_open: true,
-            avatar_only_progress: 0.0,
-            monitor_image_rect: None,
-            monitor_pointer_hovered: false,
-            monitor_input_size: None,
+            avatar_only_progress: 0.,
             camera_consent: CameraPreviewConsent::Hidden,
             last_pane: None,
             import_requested: false,
             looking_glass_selection: None,
+            dropdown: None,
+            disclosures: BTreeSet::new(),
         }
     }
 }
-
 impl UiState {
-    /// Emit a command, deduplicating the existing one-shot UI actions.
+    /// Enqueue a command and revoke camera consent for navigation or source replacement.
     pub fn emit(&mut self, actions: &mut ActionQueue, action: UiAction) {
         if matches!(
             action,
@@ -68,201 +55,273 @@ impl UiState {
                 | UiAction::RequestAvatarImportReview { .. }
         ) {
             self.preview_event(CameraPreviewEvent::Hide);
+            self.dropdown = None;
         }
         actions.emit(action);
     }
-
     pub(crate) fn preview_event(&mut self, event: CameraPreviewEvent) {
         self.camera_consent = next_camera_preview_consent(self.camera_consent, event);
     }
-
     pub(crate) fn set_controls_open(&mut self, open: bool) {
         self.controls_open = open;
+        self.dropdown = None;
         self.preview_event(CameraPreviewEvent::Hide);
     }
-
     fn sync_pane(&mut self, pane: Pane) {
         if self.last_pane != Some(pane) {
             self.preview_event(CameraPreviewEvent::Hide);
+            self.dropdown = None;
             self.last_pane = Some(pane);
         }
     }
 }
-
-/// Installs the studio UI and its bridges to existing domain services.
+/// Installs standard Bevy UI without adding UI to any external output camera.
 pub struct UiShellPlugin;
-
 impl Plugin for UiShellPlugin {
     fn build(&self, app: &mut App) {
-        // The first camera may be the offscreen output camera. Never attach
-        // egui there: UI pixels must stay on the window-targeting camera only.
-        app.world_mut()
-            .resource_mut::<EguiGlobalSettings>()
-            .auto_create_primary_context = false;
-        app.add_systems(Update, attach_primary_egui_context_to_viewport_camera)
+        app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin)
+            .insert_resource(ClearColor(Color::srgb_u8(43, 44, 47)))
+            .init_resource::<super::landmarks::LandmarkImage>()
+            .init_resource::<UiState>()
+            .init_resource::<RetainedView>()
+            .init_resource::<CameraPointerInputGate>()
+            .init_resource::<super::file_dialog::FileDialogState>()
+            .init_resource::<super::input::InputOwnership>()
+            .add_systems(Startup, super::fonts::load_fonts)
+            .add_observer(super::input::activate)
+            .add_observer(super::input::slider_changed)
+            .add_observer(super::input::toggle_changed)
+            .add_observer(super::input::tab_changed)
+            .add_observer(super::input::close_modal)
             .add_systems(
                 Update,
                 (
-                    crate::capture_runtime::update_preview_texture_system,
-                    crate::capture_runtime::register_preview_texture_system,
+                    super::input::keyboard_input,
+                    session_update,
+                    render_view,
+                    super::widgets::sync_button_labels,
                 )
                     .chain()
-                    .after(crate::capture_runtime::read_latest_frame)
-                    .before(crate::capture_runtime::sync_capture_diagnostics),
+                    .after(crate::orchestrator::process_ui_actions_system),
+            )
+            .add_systems(
+                Update,
+                crate::capture_runtime::update_preview_texture_system
+                    .after(session_update)
+                    .after(crate::capture_runtime::read_latest_frame),
+            )
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_images,
+                    super::landmarks::sync_landmarks,
+                    transition,
+                    super::widgets::sync_slider_thumbs,
+                    super::widgets::sync_widget_style,
+                    super::widgets::sync_focus_style,
+                    super::input::pointer_gate,
+                )
+                    .chain()
+                    .before(CameraInputSet),
             );
-        // One background color for the 3D avatar-only view and the egui
-        // transition mask, so the preview card can dissolve into the scene.
-        let background = super::studio::STUDIO_BACKGROUND;
-        app.insert_resource(ClearColor(Color::srgb_u8(
-            background.r(),
-            background.g(),
-            background.b(),
-        )));
-        app.init_resource::<UiState>()
-            .init_resource::<UiFonts>()
-            .init_resource::<CameraPointerInputGate>()
-            .init_resource::<UiSurfaceHover>()
-            .init_resource::<super::file_dialog::FileDialogState>();
-        app.add_systems(
-            PostUpdate,
-            sync_camera_pointer_input_gate
-                .after(EguiPostUpdateSet::ProcessOutput)
-                .before(CameraInputSet),
-        )
-        .add_systems(
-            EguiPrimaryContextPass,
-            (configure_fonts, ui_render_system).chain(),
-        );
     }
 }
-
-fn attach_primary_egui_context_to_viewport_camera(
-    mut commands: Commands,
-    viewport_cameras: Query<Entity, (With<AvatarViewportCamera>, Without<AvatarOutputCamera>)>,
-    primary_contexts: Query<(), With<PrimaryEguiContext>>,
+fn session_update(
+    mut state: ResMut<UiState>,
+    vm: Res<UiViewModel>,
+    mut actions: ResMut<ActionQueue>,
+    mut dialog: ResMut<super::file_dialog::FileDialogState>,
+    settings: Res<AppSettings>,
+    mut preview: ResMut<PreviewState>,
+    mut drops: MessageReader<FileDragAndDrop>,
 ) {
-    if !primary_contexts.is_empty() {
-        return;
+    super::file_dialog::poll_file_dialog(&mut actions, &mut dialog, &mut state);
+    state.sync_pane(vm.pane);
+    if vm.pane == Pane::LookingGlassOutput
+        && !vm.looking_glass.discovered
+        && !vm.looking_glass.loading
+    {
+        actions.emit(UiAction::RefreshLookingGlass);
     }
-    if let Ok(entity) = viewport_cameras.single() {
-        commands.entity(entity).insert(PrimaryEguiContext);
+    if std::mem::take(&mut state.import_requested) {
+        state.preview_event(CameraPreviewEvent::Hide);
+        dialog.start(settings.language());
     }
-}
-
-/// Pointer ownership for panels drawn in the shell's own egui root.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct UiSurfaceHover {
-    over_ui: bool,
-}
-impl UiSurfaceHover {
-    /// Record pointer ownership for this frame.
-    pub fn set(&mut self, over_ui: bool) {
-        self.over_ui = over_ui;
-    }
-    /// Whether a studio surface owns the pointer.
-    #[must_use]
-    pub const fn over_ui(self) -> bool {
-        self.over_ui
-    }
-}
-
-fn sync_camera_pointer_input_gate(
-    egui_wants_input: Res<bevy_egui::input::EguiWantsInput>,
-    hover: Res<UiSurfaceHover>,
-    state: Res<UiState>,
-    mut gate: ResMut<CameraPointerInputGate>,
-) {
-    gate.set_egui_owns_pointer(
-        !state.monitor_pointer_hovered
-            && (egui_wants_input.wants_any_pointer_input() || hover.over_ui()),
+    super::file_dialog::handle_dropped_files(
+        &mut actions,
+        drops.read().filter_map(|event| match event {
+            FileDragAndDrop::DroppedFile { path_buf, .. } => Some(path_buf.clone()),
+            _ => None,
+        }),
+        &mut state,
     );
-    gate.set_preview_size(
-        state
-            .monitor_input_size
-            .map(|size| Vec2::new(size.x, size.y)),
-    );
+    let visible = state.controls_open
+        && vm.pane == Pane::PoseCamera
+        && state.camera_consent == CameraPreviewConsent::Visible;
+    if preview.visible != visible {
+        preview.visible = visible;
+    }
+}
+struct ViewCache {
+    vm: UiViewModel,
+    state: UiState,
+    language: crate::settings::UiLanguage,
+    size: Vec2,
+    dialog: bool,
+    error: Option<crate::error_presenter::ErrorPresentation>,
+    at: f64,
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Bevy injects this system's resources, so the parameter list is the declared ECS contract and has no call site to restructure"
+    reason = "Bevy systems declare their independent resources"
 )]
-fn ui_render_system(
-    mut contexts: EguiContexts,
+fn render_view(
+    mut commands: Commands,
     vm: Res<UiViewModel>,
-    mut state: ResMut<UiState>,
-    mut actions: ResMut<ActionQueue>,
-    diagnostics: Res<DiagnosticsSnapshot>,
-    errors: Res<ErrorPresenter>,
-    mut preview: ResMut<PreviewState>,
-    landmarks: Res<PreviewLandmarkState>,
-    avatar_mirror: Res<AvatarMotionMirror>,
+    state: Res<UiState>,
     settings: Res<AppSettings>,
-    target: Option<Res<AvatarOutputTarget>>,
-    mut output: Option<ResMut<AvatarOutputState>>,
-    mut file_dialog: ResMut<super::file_dialog::FileDialogState>,
-    mut hover: ResMut<UiSurfaceHover>,
-) -> Result {
-    super::file_dialog::poll_file_dialog(&mut actions, &mut file_dialog, &mut state);
-    let camera_texture = preview
-        .image_handle
-        .as_ref()
-        .and_then(|image| contexts.image_id(image.id()));
-    let avatar_texture = target.as_ref().map(|target| {
-        let id = contexts.add_image(bevy_egui::EguiTextureHandle::Weak(target.image().id()));
-        super::avatar_preview::AvatarPreviewTexture::new(id, target.profile())
+    diagnostics: Res<crate::diagnostics::DiagnosticsSnapshot>,
+    errors: Res<crate::error_presenter::ErrorPresenter>,
+    dialog: Res<super::file_dialog::FileDialogState>,
+    fonts: Option<Res<UiFonts>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<Entity, (With<AvatarViewportCamera>, Without<AvatarOutputCamera>)>,
+    mut retained: ResMut<RetainedView>,
+    time: Res<Time>,
+    mut last: Local<Option<ViewCache>>,
+) {
+    let (Ok(camera), Ok(window), Some(fonts)) = (cameras.single(), windows.single(), fonts) else {
+        return;
+    };
+    let language = settings.language();
+    let size = Vec2::new(window.width(), window.height());
+    let unchanged = last.as_ref().is_some_and(|old| {
+        super::studio::same_view(&old.vm, &vm)
+            && old.state.camera_consent == state.camera_consent
+            && old.state.dropdown == state.dropdown
+            && old.state.disclosures == state.disclosures
+            && old.state.looking_glass_selection == state.looking_glass_selection
+            && old.language == language
+            && old.size == size
+            && old.dialog == dialog.is_active()
+            && old.error.as_ref() == errors.current()
     });
-    let ctx = contexts.ctx_mut()?;
-    state.sync_pane(vm.pane);
-    if ctx.input(|input| input.key_pressed(bevy_egui::egui::Key::F1)) {
-        let open = !state.controls_open;
-        state.set_controls_open(open);
+    let diagnostic_due = vm.pane == Pane::Diagnostics
+        && last
+            .as_ref()
+            .is_none_or(|old| time.elapsed_secs_f64() - old.at >= 0.25);
+    if unchanged && !diagnostic_due {
+        return;
     }
-    if ctx.input(|input| input.key_pressed(bevy_egui::egui::Key::Escape)) {
-        state.preview_event(CameraPreviewEvent::Hide);
-    }
-    let over_ui = super::studio::render_studio(
-        &mut actions,
-        ctx,
+    let view = super::studio::view(
         &vm,
-        &mut state,
+        &state,
+        settings.language(),
+        window.width(),
+        window.height(),
+        dialog.is_active(),
         &diagnostics,
         errors.current(),
-        &preview,
-        &landmarks,
-        *avatar_mirror,
-        camera_texture,
-        avatar_texture,
-        file_dialog.is_active(),
-        settings.language(),
     );
-    hover.set(over_ui);
-    // Expression keys are collected after the UI pass so the same frame's
-    // keyboard ownership (text edit, combo popup, modal) is respected. This
-    // runs outside `render_studio`, so avatar-only (F1 hidden) still works.
-    super::studio::expression_key_input(
-        &mut actions,
-        ctx,
-        &vm,
-        &mut state,
-        file_dialog.is_active(),
-    );
-    // Uploads depend on explicit session consent; capture and inference do not.
-    preview.visible = state.controls_open
-        && matches!(vm.pane, Pane::PoseCamera)
-        && state.camera_consent == CameraPreviewConsent::Visible;
-    // A running transition samples the same avatar texture the monitor uses,
-    // so the offscreen render outlives the settings until the card is gone.
-    let transitioning = state.avatar_only_progress > 0.0 && state.avatar_only_progress < 1.0;
+    retained.apply(&mut commands, view, camera, &fonts, settings.language());
+    *last = Some(ViewCache {
+        vm: vm.clone(),
+        state: state.clone(),
+        language,
+        size,
+        dialog: dialog.is_active(),
+        error: errors.current().cloned(),
+        at: time.elapsed_secs_f64(),
+    });
+}
+fn sync_images(
+    mut images: Query<(
+        &mut ImageNode,
+        &mut Visibility,
+        Option<&AvatarMonitor>,
+        Option<&CameraMonitor>,
+    )>,
+    target: Option<Res<AvatarOutputTarget>>,
+    preview: Res<PreviewState>,
+    vm: Res<UiViewModel>,
+) {
+    for (mut image, mut visibility, avatar, camera) in &mut images {
+        let handle = if avatar.is_some() {
+            target
+                .as_ref()
+                .filter(|_| vm.avatar.is_ready)
+                .map(|target| target.image().clone())
+        } else if camera.is_some() {
+            preview
+                .visible
+                .then(|| preview.image_handle.clone())
+                .flatten()
+        } else {
+            continue;
+        };
+        let visible = handle.is_some();
+        if let Some(handle) = handle {
+            if image.image != handle {
+                image.image = handle;
+            }
+            if camera.is_some() && image.flip_x != preview.mirrored {
+                image.flip_x = preview.mirrored;
+            }
+        }
+        let next = if visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != next {
+            *visibility = next;
+        }
+    }
+}
+fn transition(
+    time: Res<Time>,
+    mut state: ResMut<UiState>,
+    mut workspace: Query<(&mut UiTransform, &mut Visibility, &ComputedNode), With<Workspace>>,
+    mut output: Option<ResMut<AvatarOutputState>>,
+    vm: Res<UiViewModel>,
+) {
+    let target = if state.controls_open { 0. } else { 1. };
+    let delta = time.delta_secs() / 0.36;
+    let progress = if target > state.avatar_only_progress {
+        (state.avatar_only_progress + delta).min(target)
+    } else {
+        (state.avatar_only_progress - delta).max(target)
+    };
+    if progress != state.avatar_only_progress {
+        state.avatar_only_progress = progress;
+    }
+    let eased = progress * progress * (3. - 2. * progress);
+    for (mut transform, mut visibility, node) in &mut workspace {
+        let logical = node.size() * node.inverse_scale_factor;
+        let translation = Val2::px(
+            (logical.x * 0.5 - 36.) * eased,
+            (-logical.y * 0.5 + 32.) * eased,
+        );
+        if transform.translation != translation {
+            transform.translation = translation;
+        }
+        let scale = Vec2::splat((1. - eased).max(0.001));
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+        let next = if progress >= 1. {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visibility != next {
+            *visibility = next;
+        }
+    }
     if let Some(output) = output.as_deref_mut() {
-        output.set_preview_visible(vm.avatar.is_ready && (state.controls_open || transitioning));
+        output.set_preview_visible(vm.avatar.is_ready && (state.controls_open || progress < 1.));
     }
-    // The UI requests a dialog; this boundary owns filesystem/dialog effects.
-    if std::mem::take(&mut state.import_requested) {
-        file_dialog.start(settings.language());
-    }
-    super::file_dialog::handle_dropped_files(&mut actions, ctx, &mut state);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -393,133 +452,41 @@ mod tests {
         state.emit(&mut actions, UiAction::RefreshCameras);
         assert_eq!(actions.take_actions().len(), 2);
     }
-
     #[test]
-    fn preview_pointer_routes_through_the_camera_gate_but_settings_do_not() {
-        let mut actions = ActionQueue::default();
+    #[ignore = "manual retained UI CPU benchmark; excludes renderer and inference"]
+    fn benchmark_retained_ui() {
         let mut app = App::new();
-        app.init_resource::<bevy_egui::input::EguiWantsInput>()
-            .init_resource::<UiSurfaceHover>()
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Font>>()
             .init_resource::<UiState>()
-            .init_resource::<CameraPointerInputGate>()
+            .init_resource::<UiViewModel>()
+            .init_resource::<AppSettings>()
+            .init_resource::<crate::diagnostics::DiagnosticsSnapshot>()
+            .init_resource::<crate::error_presenter::ErrorPresenter>()
+            .init_resource::<super::super::file_dialog::FileDialogState>()
+            .init_resource::<RetainedView>()
+            .add_systems(Startup, super::super::fonts::load_fonts)
             .add_systems(
                 Update,
-                (
-                    bevy_egui::input::write_egui_wants_input_system,
-                    sync_camera_pointer_input_gate,
-                )
-                    .chain(),
+                (render_view, super::super::widgets::sync_button_labels).chain(),
             );
-        let mut egui_context = bevy_egui::EguiContext::default();
-        let ctx = egui_context.get_mut().clone();
-        app.world_mut().spawn(egui_context);
-        let mut vm = UiViewModel::default();
-        vm.avatar.is_ready = true;
-        vm.avatar.lifecycle = crate::ui_model::AvatarLifecycleState::Ready;
-        let mut render = |app: &mut App, events| {
-            let mut over_ui = false;
-            crate::ui::run_headless_ui(
-                &ctx,
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1600.0, 900.0),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    over_ui = super::super::studio::render_studio(
-                        &mut actions,
-                        ui.ctx(),
-                        &vm,
-                        &mut app.world_mut().resource_mut::<UiState>(),
-                        &DiagnosticsSnapshot::default(),
-                        None,
-                        &PreviewState::default(),
-                        &PreviewLandmarkState::default(),
-                        AvatarMotionMirror::default(),
-                        None,
-                        Some(super::super::avatar_preview::AvatarPreviewTexture::new(
-                            bevy_egui::egui::TextureId::User(1),
-                            vtuber_core::VideoOutputProfile::default(),
-                        )),
-                        false,
-                        crate::settings::UiLanguage::Ja,
-                    );
-                },
-            );
-            app.world_mut()
-                .resource_mut::<UiSurfaceHover>()
-                .set(over_ui);
-            app.update();
-        };
-        // Finish initial panel sizing before sending pointer input.
-        render(&mut app, vec![]);
-        render(&mut app, vec![]);
-        let preview_rect = app
-            .world()
-            .resource::<UiState>()
-            .monitor_image_rect
-            .expect("ready avatar has a preview");
-        render(
-            &mut app,
-            vec![egui::Event::PointerMoved(preview_rect.center())],
-        );
-        render(
-            &mut app,
-            vec![egui::Event::PointerButton {
-                pos: preview_rect.center(),
-                button: egui::PointerButton::Secondary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        assert!(
-            app.world()
-                .resource::<bevy_egui::input::EguiWantsInput>()
-                .wants_any_pointer_input(),
-            "preview is an egui widget, so its camera input must override egui ownership"
-        );
-        assert!(
-            app.world()
-                .resource::<CameraPointerInputGate>()
-                .allows_camera_input()
-        );
-        render(
-            &mut app,
-            vec![egui::Event::PointerButton {
-                pos: preview_rect.center(),
-                button: egui::PointerButton::Secondary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        render(
-            &mut app,
-            vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
-        );
-        assert!(app.world().resource::<UiSurfaceHover>().over_ui());
-        assert!(
-            !app.world()
-                .resource::<CameraPointerInputGate>()
-                .allows_camera_input()
-        );
-    }
-
-    #[test]
-    fn egui_attaches_only_to_the_window_avatar_camera_not_the_output_target() {
-        let mut app = App::new();
-        let output = app.world_mut().spawn(AvatarOutputCamera).id();
-        let viewport = app
-            .world_mut()
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.world_mut()
             .spawn(AvatarViewportCamera::from_default_transform(
                 Transform::default(),
-            ))
-            .id();
-        app.add_systems(Update, attach_primary_egui_context_to_viewport_camera);
-        app.update();
-        assert!(app.world().get::<PrimaryEguiContext>(viewport).is_some());
-        assert!(app.world().get::<PrimaryEguiContext>(output).is_none());
+            ));
+        for _ in 0..50 {
+            app.update();
+        }
+        let count = app.world().entities().len();
+        let started = std::time::Instant::now();
+        for _ in 0..10_000 {
+            app.update();
+        }
+        let micros = started.elapsed().as_secs_f64() * 1_000_000. / 10_000.;
+        assert_eq!(count, app.world().entities().len());
+        println!(
+            "retained UI steady state: {micros:.3} us/update; {count} entities; 10000 updates; no renderer/inference"
+        );
     }
 }

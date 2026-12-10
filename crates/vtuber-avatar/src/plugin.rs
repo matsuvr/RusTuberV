@@ -291,7 +291,7 @@ fn setup_scene(
 // Apply ordinary display settings once, using fixed EV100
 // 9.7, SDR (no Hdr component), no tone curve or dithering. Both cameras keep
 // Bevy's default sRGB target format; do not set CompositingSpace, which would
-// switch the window pass to Rgba8Unorm and conflict with the egui pipeline.
+// switch the window pass to Rgba8Unorm and conflict with the UI pipeline.
 #[expect(
     clippy::type_complexity,
     reason = "Bevy's `Query` filter tuple for the avatar display setup, with no call site to change"
@@ -425,7 +425,7 @@ mod tests {
         let (_, target) = cameras.iter(app.world()).next().expect("viewport camera");
         assert!(
             !matches!(target, Some(RenderTarget::Image(_))),
-            "egui/webcam overlay on the window must not share the offscreen image target"
+            "UI/webcam overlay on the window must not share the offscreen image target"
         );
 
         let mut displays =

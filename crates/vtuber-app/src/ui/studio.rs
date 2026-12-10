@@ -1,38 +1,19 @@
-//! Apple-style desktop workspace. The sidebar contains destinations only.
-//! Camera controls, session commands, and state never live in that sidebar.
-
-use crate::actions::ActionQueue;
-
-use super::avatar_preview::AvatarPreviewTexture;
-use super::shell::UiState;
-use crate::actions::UiAction;
-use crate::diagnostics::DiagnosticsSnapshot;
-use crate::error_presenter::ErrorPresentation;
-use crate::preview::PreviewState;
-use crate::preview_landmarks::PreviewLandmarkState;
-use crate::settings::UiLanguage;
-use crate::ui_model::{AvatarLifecycleState, Pane, TrackingState, UiViewModel};
-use bevy_egui::egui::{self, Color32, CornerRadius, Frame, Id, RichText, TextureId, Ui, vec2};
-use vtuber_avatar::{ArmPoseProfileOverride, AvatarMotionMirror};
-
-mod camera;
-mod diagnostics;
-mod expression_keys;
-mod import_review;
-mod licenses;
-mod looking_glass;
-mod output;
-
-use camera::{camera_select_page, camera_status_page};
-use diagnostics::diagnostics_page;
-pub(crate) use expression_keys::expression_key_input;
-use expression_keys::expression_keys_page;
-use import_review::render_avatar_import_review;
-use licenses::oss_licenses_page;
-use output::output_page;
-
-/// Sidebar destinations in display order. There is no hierarchy: every
-/// destination shows all of its sections in the right pane at once.
+//! Studio views expressed as stable, retained Bevy nodes.
+use super::{
+    i18n::t,
+    privacy::{CameraPreviewConsent, CameraPreviewEvent},
+    shell::UiState,
+    widgets::*,
+};
+use crate::ui_model::AvatarLifecycleState;
+use crate::{
+    actions::UiAction,
+    diagnostics::DiagnosticsSnapshot,
+    error_presenter::ErrorPresentation,
+    settings::UiLanguage,
+    ui_model::{Pane, UiViewModel},
+};
+use bevy::prelude::*;
 const DESTINATIONS: [Pane; 7] = [
     Pane::VrmCamera,
     Pane::PoseCamera,
@@ -42,51 +23,1317 @@ const DESTINATIONS: [Pane; 7] = [
     Pane::Diagnostics,
     Pane::OssLicenses,
 ];
-
-/// Every sidebar destination in display order.
-fn destinations() -> impl Iterator<Item = Pane> {
-    DESTINATIONS.into_iter()
-}
-
-fn page_title(pane: Pane, lang: UiLanguage) -> &'static str {
+fn title(pane: Pane) -> &'static str {
     match pane {
-        Pane::VrmCamera => lang.pick(
-            "VRM・カメラ選択",
-            "VRM & camera",
-            "VRM与摄像头",
-            "VRM 및 카메라",
-        ),
-        Pane::PoseCamera => lang.pick(
-            "姿勢・カメラ調整",
-            "Pose & camera",
-            "姿势与摄像头调整",
-            "자세·카메라 조정",
-        ),
-        Pane::ExpressionKeys => lang.pick("表情設定", "Expressions", "表情设置", "표정 설정"),
-        Pane::NdiOutput => lang.pick("映像出力", "Video output", "视频输出", "영상 출력"),
-        Pane::LookingGlassOutput => lang.pick(
-            "Looking Glass出力",
-            "Looking Glass output",
-            "Looking Glass输出",
-            "Looking Glass 출력",
-        ),
-        Pane::Diagnostics => lang.pick("診断", "Diagnostics", "诊断", "진단"),
-        Pane::OssLicenses => lang.pick(
-            "OSSライセンス",
-            "OSS licenses",
-            "开源许可证",
-            "OSS 라이선스",
-        ),
+        Pane::VrmCamera => "VRM & camera",
+        Pane::PoseCamera => "Pose & camera",
+        Pane::ExpressionKeys => "Expressions",
+        Pane::NdiOutput => "Video output",
+        Pane::LookingGlassOutput => "Looking Glass output",
+        Pane::Diagnostics => "Diagnostics",
+        Pane::OssLicenses => "OSS licenses",
     }
 }
 
-/// Language buttons shown in the left pane and, without one, in the toolbar.
-const LANGUAGES: [(UiLanguage, &str); 4] = [
-    (UiLanguage::Ja, "日本語"),
-    (UiLanguage::En, "ENGLISH"),
-    (UiLanguage::Zh, "中文"),
-    (UiLanguage::Ko, "한국어"),
-];
+pub(super) fn same_view(a: &UiViewModel, b: &UiViewModel) -> bool {
+    if a.pane != b.pane || a.avatar != b.avatar || a.avatar_import_review != b.avatar_import_review
+    {
+        return false;
+    }
+    match a.pane {
+        Pane::VrmCamera => a.camera == b.camera && a.arm_tracking_enabled == b.arm_tracking_enabled,
+        Pane::PoseCamera => {
+            a.lifecycle == b.lifecycle
+                && a.arm_tracking_enabled == b.arm_tracking_enabled
+                && a.tracking.state == b.tracking.state
+                && a.model_target == b.model_target
+                && a.arm_pose == b.arm_pose
+                && a.calibration == b.calibration
+                && a.mirror_preview == b.mirror_preview
+                && a.mirror_avatar_motion == b.mirror_avatar_motion
+        }
+        Pane::ExpressionKeys => a.expression == b.expression,
+        Pane::NdiOutput => a.ndi_output == b.ndi_output && a.spout_status == b.spout_status,
+        Pane::LookingGlassOutput => {
+            let (a, b) = (&a.looking_glass, &b.looking_glass);
+            a.preferences == b.preferences
+                && a.running == b.running
+                && a.loading == b.loading
+                && a.discovered == b.discovered
+                && a.error == b.error
+                && a.devices.len() == b.devices.len()
+                && a.devices.iter().zip(&b.devices).all(|(a, b)| {
+                    a.id == b.id
+                        && a.name == b.name
+                        && a.screen == b.screen
+                        && a.aspect == b.aspect
+                        && a.format == b.format
+                        && match (&a.quilt, &b.quilt) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => {
+                                a.width == b.width
+                                    && a.height == b.height
+                                    && a.columns == b.columns
+                                    && a.rows == b.rows
+                            }
+                            _ => false,
+                        }
+                })
+        }
+        Pane::Diagnostics | Pane::OssLicenses => true,
+    }
+}
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The view consumes independent immutable snapshots"
+)]
+pub(super) fn view(
+    vm: &UiViewModel,
+    state: &UiState,
+    lang: UiLanguage,
+    width: f32,
+    _height: f32,
+    dialog: bool,
+    diagnostics: &DiagnosticsSnapshot,
+    error: Option<&ErrorPresentation>,
+) -> View {
+    let mut v = View::default();
+    v.container(
+        "workspace",
+        "",
+        Node {
+            width: percent(100),
+            height: percent(100),
+            flex_direction: if width >= 832. {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            ..default()
+        },
+        Color::srgb_u8(242, 242, 247),
+    );
+    v.container(
+        "navigation",
+        "workspace",
+        Node {
+            width: if width >= 832. { px(200) } else { percent(100) },
+            padding: UiRect::all(px(12)),
+            flex_shrink: 0.,
+            ..column()
+        },
+        Color::srgb_u8(250, 250, 252),
+    );
+    v.container(
+        "tabs",
+        "navigation",
+        Node {
+            flex_direction: if width >= 832. {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(4),
+            row_gap: px(4),
+            ..default()
+        },
+        Color::NONE,
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.kind = Kind::Tabs;
+    }
+    for pane in DESTINATIONS {
+        let key = format!("tab/{pane:?}");
+        v.button(
+            &key,
+            "tabs",
+            t(lang, title(pane)),
+            UiCommand::Action(UiAction::SwitchPane(pane)),
+            true,
+        );
+        if let Some(spec) = v.specs.last_mut() {
+            spec.kind = Kind::Tab(pane);
+            if pane == vm.pane {
+                spec.color = Color::srgb_u8(213, 231, 255);
+            }
+        }
+    }
+    v.container(
+        "languages",
+        "navigation",
+        Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(4),
+            row_gap: px(4),
+            ..default()
+        },
+        Color::NONE,
+    );
+    for (language, label) in [
+        (UiLanguage::Ja, "日本語"),
+        (UiLanguage::En, "ENGLISH"),
+        (UiLanguage::Zh, "中文"),
+        (UiLanguage::Ko, "한국어"),
+    ] {
+        v.action(
+            &format!("language/{language:?}"),
+            "languages",
+            label,
+            UiAction::SetLanguage(language),
+            true,
+        );
+    }
+    v.container(
+        "content",
+        "workspace",
+        Node {
+            flex_grow: 1.,
+            min_width: px(0),
+            min_height: px(0),
+            padding: UiRect::ZERO,
+            align_items: AlignItems::Start,
+            row_gap: px(16),
+            flex_direction: if width >= 832. {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        Color::NONE,
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.scroll = true;
+    }
+    let monitor_width = if width >= 832. {
+        (width - 200. - 400.).clamp(232., 692.)
+    } else {
+        width - 32.
+    };
+    v.container(
+        "monitor",
+        "content",
+        Node {
+            width: if width >= 832. {
+                px(monitor_width)
+            } else {
+                percent(100)
+            },
+            min_height: px(200),
+            align_self: AlignSelf::Start,
+            flex_shrink: 0.,
+            padding: UiRect::all(px(16)),
+            ..column()
+        },
+        Color::srgb_u8(246, 246, 248),
+    );
+    v.container(
+        "avatar-image",
+        "monitor",
+        Node {
+            width: percent(100),
+            aspect_ratio: Some(16. / 9.),
+            ..default()
+        },
+        Color::NONE,
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.kind = Kind::Image(true);
+    }
+    v.text(
+        "monitor-help",
+        "monitor",
+        t(
+            lang,
+            "Left-drag to orbit, right-drag to pan, and scroll to zoom.",
+        ),
+        12.,
+    );
+    v.container(
+        "page",
+        "content",
+        Node {
+            flex_grow: 1.,
+            width: if width >= 832. { px(400) } else { percent(100) },
+            min_width: px(0),
+            padding: UiRect::all(px(16)),
+            ..column()
+        },
+        Color::NONE,
+    );
+    v.text("page-title", "page", t(lang, title(vm.pane)), 23.);
+    if let Some(error) = error {
+        v.text("error", "page", &error.user_message, 14.);
+        v.action(
+            "dismiss-error",
+            "page",
+            t(lang, "Dismiss"),
+            UiAction::DismissError,
+            true,
+        );
+        v.action(
+            "retry-error",
+            "page",
+            t(lang, "Retry load"),
+            UiAction::RetryAfterError,
+            true,
+        );
+    }
+    match vm.pane {
+        Pane::VrmCamera => camera(&mut v, vm, state, lang, dialog),
+        Pane::PoseCamera => pose(&mut v, vm, state, lang),
+        Pane::ExpressionKeys => expressions(&mut v, vm, state, lang),
+        Pane::NdiOutput => output(&mut v, vm, state, lang),
+        Pane::LookingGlassOutput => looking_glass(&mut v, vm, state, lang, dialog),
+        Pane::Diagnostics => {
+            v.section("tracking", t(lang, "Tracking"));
+            v.text(
+                "tracking-status",
+                "tracking",
+                format!(
+                    "{} · {:.0}%",
+                    tracking_label(vm.tracking.state, lang),
+                    vm.tracking.confidence * 100.
+                ),
+                14.,
+            );
+            v.section("diagnostics", t(lang, "Detailed diagnostics"));
+            disclosure(
+                &mut v,
+                state,
+                "technical",
+                "diagnostics",
+                t(lang, "Open technical details"),
+            );
+            if state.disclosures.contains("technical") {
+                v.text(
+                    "diagnostic-values",
+                    "diagnostics",
+                    format!("{diagnostics:#?}"),
+                    12.,
+                );
+            }
+        }
+        Pane::OssLicenses => licenses(&mut v, state, lang),
+    }
+    v.button("controls", "", "F1", UiCommand::Controls, true);
+    if let Some(spec) = v.specs.last_mut() {
+        spec.node.position_type = PositionType::Absolute;
+        spec.node.top = px(16);
+        spec.node.right = px(16);
+    }
+    if let Some(review) = &vm.avatar_import_review.review {
+        review_modal(&mut v, review, vm.avatar_import_review.accepted, lang);
+    }
+    v
+}
+fn text(v: &mut View, key: &str, parent: &str, lang: UiLanguage, label: &str) {
+    v.text(key, parent, t(lang, label), 14.);
+}
+fn action(
+    v: &mut View,
+    key: &str,
+    parent: &str,
+    lang: UiLanguage,
+    label: &str,
+    action: UiAction,
+    enabled: bool,
+) {
+    v.action(key, parent, t(lang, label), action, enabled);
+}
+fn disclosure(v: &mut View, state: &UiState, key: &str, parent: &str, label: &str) {
+    v.button(
+        key,
+        parent,
+        format!(
+            "{} {label}",
+            if state.disclosures.contains(key) {
+                "-"
+            } else {
+                "+"
+            }
+        ),
+        UiCommand::Disclosure(key.into()),
+        true,
+    );
+}
+fn options(v: &mut View, key: &str) {
+    v.container(
+        "dropdown-barrier",
+        "",
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            padding: UiRect::all(px(24)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Color::srgba(0., 0., 0., 0.15),
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.kind = Kind::Barrier;
+    }
+    v.container(
+        &format!("{key}/options"),
+        "dropdown-barrier",
+        Node {
+            width: px(480),
+            max_width: percent(100),
+            max_height: percent(85),
+            padding: UiRect::all(px(12)),
+            border: UiRect::all(px(1)),
+            overflow: Overflow::scroll_y(),
+            ..column()
+        },
+        Color::WHITE,
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.kind = Kind::Modal;
+        spec.scroll = true;
+    }
+}
+fn camera(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage, dialog: bool) {
+    v.section("model", t(lang, "Model"));
+    if let Some(model) = &vm.avatar.imported_model {
+        v.text("model-name", "model", &model.name, 17.);
+        v.text(
+            "model-version",
+            "model",
+            match model.generation {
+                crate::import::VrmGeneration::Vrm0 => "VRM 0.x",
+                crate::import::VrmGeneration::Vrm1 => "VRM 1.0",
+            },
+            14.,
+        );
+    }
+    v.text(
+        "model-state",
+        "model",
+        avatar_label(vm.avatar.lifecycle, lang),
+        14.,
+    );
+    v.button(
+        "import",
+        "model",
+        t(lang, "Choose VRM…"),
+        UiCommand::Import,
+        !dialog,
+    );
+    text(
+        v,
+        "drop-help",
+        "model",
+        lang,
+        "VRM 0.x / 1.0. You can also drop a file into this window.",
+    );
+    if vm.avatar.imported_model.is_some() {
+        action(
+            v,
+            "unload",
+            "model",
+            lang,
+            "Unload avatar",
+            UiAction::UnloadAvatar,
+            true,
+        );
+    }
+    if vm.avatar.load_failed {
+        action(
+            v,
+            "retry",
+            "model",
+            lang,
+            "Retry load",
+            UiAction::RetryAfterError,
+            true,
+        );
+    }
+    v.section("camera", t(lang, "Input camera"));
+    let label = vm
+        .camera
+        .selected_index
+        .and_then(|i| vm.camera.available_cameras.get(i))
+        .map(|c| c.name.as_str())
+        .unwrap_or(t(lang, "Select camera"));
+    v.dropdown("camera-select", "camera", label, true);
+    if state.dropdown.as_deref() == Some("camera-select") {
+        options(v, "camera-select");
+        for (index, camera) in vm.camera.available_cameras.iter().enumerate() {
+            v.action(
+                &format!("camera-option/{index}"),
+                "camera-select/options",
+                &camera.name,
+                UiAction::SelectCamera { index },
+                true,
+            );
+        }
+    }
+    action(
+        v,
+        "camera-refresh",
+        "camera",
+        lang,
+        "Refresh cameras",
+        UiAction::RefreshCameras,
+        true,
+    );
+    if vm.camera.selected_index.is_some() {
+        v.toggle(
+            "arm-tracking",
+            "camera",
+            t(lang, "Hand tracking"),
+            UiAction::SetArmTrackingEnabled {
+                enabled: !vm.arm_tracking_enabled,
+            },
+            vm.arm_tracking_enabled,
+        );
+    }
+    if vm.camera.available_cameras.is_empty() {
+        text(
+            v,
+            "camera-empty",
+            "camera",
+            lang,
+            "No camera found. Check the connection and OS camera permission.",
+        );
+    }
+}
+fn pose(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage) {
+    v.section("neutral", t(lang, "Neutral pose"));
+    text(
+        v,
+        "neutral-help",
+        "neutral",
+        lang,
+        "Face the camera with a relaxed expression.",
+    );
+    if vm.calibration.is_calibrating {
+        text(
+            v,
+            "calibrating",
+            "neutral",
+            lang,
+            "The neutral pose will update when a face is detected. Face the camera.",
+        );
+        action(
+            v,
+            "cancel-calibration",
+            "neutral",
+            lang,
+            "Cancel",
+            UiAction::CancelCalibration,
+            true,
+        );
+    } else if vm.calibration.is_complete {
+        text(v, "calibrated", "neutral", lang, "Calibrated");
+        action(
+            v,
+            "retry-calibration",
+            "neutral",
+            lang,
+            "Redo",
+            UiAction::RetryCalibration,
+            true,
+        );
+    } else {
+        action(
+            v,
+            "calibrate",
+            "neutral",
+            lang,
+            "Begin calibration",
+            UiAction::BeginCalibration,
+            vm.can_calibrate(),
+        );
+        if !vm.can_calibrate() {
+            text(
+                v,
+                "calibrate-help",
+                "neutral",
+                lang,
+                "Select a VRM and camera, then wait for the camera feed.",
+            );
+        }
+    }
+    if let Some(score) = vm.calibration.quality_score {
+        v.text(
+            "calibration-quality",
+            "neutral",
+            format!("{}: {:.0}%", t(lang, "Quality"), score * 100.),
+            14.,
+        );
+    }
+    if vm.tracking.state == crate::ui_model::TrackingState::WaitingForFace
+        && !vm.calibration.is_complete
+    {
+        text(
+            v,
+            "neutral-waiting",
+            "neutral",
+            lang,
+            "Waiting for a face. The first detected face sets the neutral pose automatically.",
+        );
+    }
+    v.section("arm-tracking-settings", t(lang, "Arm tracking"));
+    action(
+        v,
+        "arm-recalibrate",
+        "arm-tracking-settings",
+        lang,
+        "Recalibrate arm length",
+        UiAction::RecalibrateArms,
+        vm.arm_tracking_enabled,
+    );
+    text(
+        v,
+        "arm-tracking-help",
+        "arm-tracking-settings",
+        lang,
+        "Keep the hands in frame along with the shoulders, elbows, and wrists.",
+    );
+    if let Some(reason) = &vm.calibration.last_reject_reason {
+        v.text("calibration-reason", "neutral", reason, 14.);
+    }
+    if let Some(target) = &vm.model_target {
+        v.section("arm", t(lang, "Arm pose"));
+        text(v, "arm-saved", "arm", lang, "Saved for this model.");
+        let p = vm.arm_pose.profile;
+        for (field, label, value, min, max) in [
+            (0, "Arm drop", p.arm_drop_radians.to_degrees(), 0., 90.),
+            (1, "Reach ratio", p.reach_ratio, 0.01, 1.),
+            (2, "Forward offset", p.forward_hand_offset_ratio, -1., 1.),
+            (3, "Elbow pole", p.elbow_pole_offset_ratio, 0., 1.),
+            (
+                4,
+                "Finger curl",
+                p.finger_curl_radians.to_degrees(),
+                0.,
+                90.,
+            ),
+        ] {
+            v.slider(
+                &format!("arm/{field}"),
+                "arm",
+                t(lang, label),
+                ArmSlider {
+                    target: target.clone(),
+                    field,
+                },
+                value,
+                min..=max,
+            );
+        }
+        if vm.arm_pose.has_override {
+            action(
+                v,
+                "arm-reset",
+                "arm",
+                lang,
+                "Reset to automatic",
+                UiAction::ResetArmPoseProfile {
+                    target: target.clone(),
+                },
+                true,
+            );
+        }
+    }
+    v.section("preview", t(lang, "Check camera preview"));
+    match state.camera_consent {
+        CameraPreviewConsent::Hidden => v.button(
+            "preview-request",
+            "preview",
+            t(lang, "Preview camera…"),
+            UiCommand::Consent(CameraPreviewEvent::Request),
+            true,
+        ),
+        CameraPreviewConsent::Confirming => {
+            text(
+                v,
+                "preview-warning",
+                "preview",
+                lang,
+                "This will show the actual camera image in this window.",
+            );
+            text(
+                v,
+                "preview-risk",
+                "preview",
+                lang,
+                "Desktop or window capture can broadcast your face and room. NDI output will not include them.",
+            );
+            v.button(
+                "preview-cancel",
+                "preview",
+                t(lang, "Cancel"),
+                UiCommand::Consent(CameraPreviewEvent::Hide),
+                true,
+            );
+            v.button(
+                "preview-confirm",
+                "preview",
+                t(lang, "Show camera image"),
+                UiCommand::Consent(CameraPreviewEvent::Confirm),
+                true,
+            );
+        }
+        CameraPreviewConsent::Visible => {
+            v.button(
+                "preview-hide",
+                "preview",
+                t(lang, "Hide camera (Esc)"),
+                UiCommand::Consent(CameraPreviewEvent::Hide),
+                true,
+            );
+            v.container(
+                "camera-image",
+                "preview",
+                Node {
+                    width: percent(100),
+                    aspect_ratio: Some(16. / 9.),
+                    ..default()
+                },
+                Color::NONE,
+            );
+            if let Some(spec) = v.specs.last_mut() {
+                spec.kind = Kind::Image(false);
+            }
+            v.container(
+                "landmarks",
+                "camera-image",
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                },
+                Color::NONE,
+            );
+            if let Some(spec) = v.specs.last_mut() {
+                spec.kind = Kind::Landmarks;
+            }
+        }
+    }
+    v.toggle(
+        "mirror-preview",
+        "preview",
+        t(lang, "Mirror camera preview"),
+        UiAction::ToggleMirror,
+        vm.mirror_preview,
+    );
+    v.section("framing", t(lang, "Display and framing"));
+    v.toggle(
+        "mirror-avatar",
+        "framing",
+        t(lang, "Mirror avatar motion"),
+        UiAction::ToggleAvatarMotionMirror,
+        vm.mirror_avatar_motion,
+    );
+    action(
+        v,
+        "reset-camera",
+        "framing",
+        lang,
+        "Reset avatar framing",
+        UiAction::ResetAvatarCamera,
+        vm.can_reset_camera(),
+    );
+}
+fn expressions(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage) {
+    use super::expression_labels::{expression_availability_suffix, expression_entry_name};
+    v.section("expressions", t(lang, "Expressions & Key Bindings"));
+    text(
+        v,
+        "expression-help",
+        "expressions",
+        lang,
+        "Press Escape or Space to return to the standard expression.",
+    );
+    if !vm.expression.has_catalog {
+        text(
+            v,
+            "no-expressions",
+            "expressions",
+            lang,
+            if vm.avatar.imported_model.is_some() {
+                "No selectable expressions."
+            } else {
+                "Load a model to continue."
+            },
+        );
+        return;
+    }
+    text(
+        v,
+        "binding-help",
+        "expressions",
+        lang,
+        "Up to 36 keys can be assigned. You can also choose expressions that were not assigned automatically.",
+    );
+    let Some(target) = &vm.expression.target else {
+        return;
+    };
+    for row in &vm.expression.bindings {
+        let key = format!("binding/{}", row.key.label());
+        let label = row
+            .expression
+            .as_deref()
+            .and_then(|id| vm.expression.entries.iter().find(|entry| entry.id == id))
+            .map(|entry| expression_entry_name(entry, lang))
+            .unwrap_or_else(|| {
+                row.expression
+                    .clone()
+                    .unwrap_or_else(|| t(lang, "Unassigned").into())
+            });
+        v.dropdown(
+            &key,
+            "expressions",
+            &format!(
+                "{}  {label} {}",
+                row.key.label(),
+                if row.selected {
+                    t(lang, "Selected")
+                } else {
+                    ""
+                }
+            ),
+            true,
+        );
+        if state.dropdown.as_deref() == Some(&key) {
+            options(v, &key);
+            let parent = format!("{key}/options");
+            action(
+                v,
+                &format!("{key}/none"),
+                &parent,
+                lang,
+                "Unassigned",
+                UiAction::AssignExpressionKey {
+                    target: target.clone(),
+                    key: row.key,
+                    expression: None,
+                },
+                true,
+            );
+            for (index, entry) in vm.expression.entries.iter().enumerate() {
+                v.action(
+                    &format!("{key}/option/{index}"),
+                    &parent,
+                    format!(
+                        "{}{}",
+                        expression_entry_name(entry, lang),
+                        expression_availability_suffix(&entry.availability, lang)
+                    ),
+                    UiAction::AssignExpressionKey {
+                        target: target.clone(),
+                        key: row.key,
+                        expression: Some(entry.id.clone()),
+                    },
+                    entry.availability.is_ready(),
+                );
+            }
+        }
+    }
+    action(
+        v,
+        "clear-expression",
+        "expressions",
+        lang,
+        "Clear Expression",
+        UiAction::ClearManualExpression {
+            generation: target.generation,
+        },
+        true,
+    );
+    action(
+        v,
+        "reset-bindings",
+        "expressions",
+        lang,
+        "Restore Default Bindings",
+        UiAction::ResetExpressionBindings {
+            target: target.clone(),
+        },
+        true,
+    );
+}
+fn output(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage) {
+    v.section("ndi", t(lang, "NDI — avatar only"));
+    v.text(
+        "ndi-status",
+        "ndi",
+        format!(
+            "{}: {}",
+            t(lang, "Status"),
+            t(
+                lang,
+                match vm.ndi_output.state {
+                    crate::ui_model::NdiOutputUiState::Off => "Off",
+                    crate::ui_model::NdiOutputUiState::Starting => "Starting…",
+                    crate::ui_model::NdiOutputUiState::Live => "Sending",
+                    crate::ui_model::NdiOutputUiState::Error => "Error",
+                }
+            )
+        ),
+        14.,
+    );
+    if let Some(name) = &vm.ndi_output.source_name {
+        v.text(
+            "ndi-name",
+            "ndi",
+            format!("{}: {name}", t(lang, "Source name")),
+            14.,
+        );
+    }
+    if let Some(count) = vm.ndi_output.connections {
+        v.text(
+            "ndi-connections",
+            "ndi",
+            format!("{}: {count}", t(lang, "Receivers")),
+            14.,
+        );
+    }
+    if !vm.ndi_output.available {
+        text(
+            v,
+            "ndi-unavailable",
+            "ndi",
+            lang,
+            "This build does not include NDI output.",
+        );
+    } else if !vm.ndi_output.runtime_installed {
+        text(
+            v,
+            "ndi-runtime",
+            "ndi",
+            lang,
+            "NDI runtime not found. It is needed only when using NDI.",
+        );
+    }
+    v.button(
+        "ndi-link",
+        "ndi",
+        t(lang, "NDI® website"),
+        UiCommand::Link("https://ndi.video".into()),
+        true,
+    );
+    v.text(
+        "ndi-trademark",
+        "ndi",
+        "NDI® is a registered trademark of Vizrt NDI AB.",
+        12.,
+    );
+    action(
+        v,
+        "ndi-start",
+        "ndi",
+        lang,
+        "Start NDI",
+        UiAction::StartNdiOutput,
+        vm.can_start_ndi_output() && vm.ndi_output.runtime_installed,
+    );
+    action(
+        v,
+        "ndi-stop",
+        "ndi",
+        lang,
+        "Stop NDI",
+        UiAction::StopNdiOutput,
+        vm.can_stop_ndi_output(),
+    );
+    if let Some(code) = &vm.ndi_output.error_code {
+        v.text("ndi-error-code", "ndi", code, 14.);
+    }
+    if let Some(detail) = &vm.ndi_output.error_message {
+        disclosure(
+            v,
+            state,
+            "ndi-details",
+            "ndi",
+            t(lang, "Technical details (original)"),
+        );
+        if state.disclosures.contains("ndi-details") {
+            v.text("ndi-error-detail", "ndi", detail, 12.);
+        }
+    }
+    let backend = if cfg!(target_os = "macos") {
+        "Syphon"
+    } else {
+        "Spout2"
+    };
+    v.section("local-output", backend);
+    if !crate::local_output::available() {
+        text(
+            v,
+            "local-unavailable",
+            "local-output",
+            lang,
+            "Spout2 is Windows only.",
+        );
+        return;
+    }
+    if let crate::local_output::Status::Error(message) = &vm.spout_status {
+        v.text("local-error", "local-output", message, 14.);
+    }
+    let active = matches!(
+        vm.spout_status,
+        crate::local_output::Status::Starting | crate::local_output::Status::Live
+    );
+    v.text(
+        "local-state",
+        "local-output",
+        t(
+            lang,
+            match &vm.spout_status {
+                crate::local_output::Status::Off => "Off",
+                crate::local_output::Status::Starting => "Starting…",
+                crate::local_output::Status::Live => "Sending",
+                crate::local_output::Status::Error(_) => "Error",
+            },
+        ),
+        14.,
+    );
+    text(
+        v,
+        "local-help",
+        "local-output",
+        lang,
+        if cfg!(target_os = "macos") {
+            "Send a transparent avatar to Syphon apps on this Mac. Select RusTuberV as the source."
+        } else {
+            "Send a transparent avatar to OBS on this PC. Add Spout2 Capture and set Composite Mode to Premultiplied Alpha."
+        },
+    );
+    v.action(
+        "local-start",
+        "local-output",
+        format!("{backend} {}", t(lang, "Start")),
+        UiAction::StartSpoutOutput,
+        !active && vm.can_reset_camera(),
+    );
+    v.action(
+        "local-stop",
+        "local-output",
+        format!("{backend} {}", t(lang, "Stop")),
+        UiAction::StopSpoutOutput,
+        active,
+    );
+}
+fn looking_glass(v: &mut View, vm: &UiViewModel, state: &UiState, lang: UiLanguage, dialog: bool) {
+    let output = &vm.looking_glass;
+    let selection = state
+        .looking_glass_selection
+        .as_ref()
+        .unwrap_or(&output.preferences);
+    let selected = output
+        .devices
+        .iter()
+        .find(|d| d.id == selection.device_id)
+        .or_else(|| {
+            output
+                .devices
+                .iter()
+                .find(|d| d.format == crate::looking_glass::DisplayFormat::LightField)
+        });
+    v.section("looking-glass", t(lang, "Output display"));
+    text(
+        v,
+        "lg-state",
+        "looking-glass",
+        lang,
+        if output.loading {
+            "Querying Bridge…"
+        } else if output.running {
+            "Output active"
+        } else {
+            "Stopped"
+        },
+    );
+    action(
+        v,
+        "lg-refresh",
+        "looking-glass",
+        lang,
+        "Refresh devices",
+        UiAction::RefreshLookingGlass,
+        !output.running && !output.loading && !dialog,
+    );
+    v.dropdown(
+        "lg-select",
+        "looking-glass",
+        selected
+            .map(|d| d.name.as_str())
+            .unwrap_or(t(lang, "Select display")),
+        !output.running && !output.loading && !dialog,
+    );
+    if state.dropdown.as_deref() == Some("lg-select") {
+        options(v, "lg-select");
+        for (index, device) in output.devices.iter().enumerate() {
+            v.button(
+                &format!("lg-option/{index}"),
+                "lg-select/options",
+                &device.name,
+                UiCommand::LookingGlass(device.id.clone()),
+                true,
+            );
+        }
+    }
+    if let Some(device) = selected {
+        let [width, height] = device.screen;
+        v.text(
+            "lg-resolution",
+            "looking-glass",
+            format!("{width} × {height} px · {:.4}:1", device.aspect),
+            14.,
+        );
+        if let Some(quilt) = &device.quilt {
+            v.text(
+                "lg-quilt",
+                "looking-glass",
+                format!(
+                    "Quilt: {} × {} px · {} × {} = {} views",
+                    quilt.width,
+                    quilt.height,
+                    quilt.columns,
+                    quilt.rows,
+                    quilt.columns * quilt.rows
+                ),
+                14.,
+            );
+            text(
+                v,
+                "lg-calibration",
+                "looking-glass",
+                lang,
+                "Factory calibration is retrieved automatically from Bridge.",
+            );
+        } else if device.format == crate::looking_glass::DisplayFormat::Hld {
+            text(
+                v,
+                "lg-hld",
+                "looking-glass",
+                lang,
+                "HLD: standard portrait video; no quilt needed.",
+            );
+        }
+    }
+    action(
+        v,
+        "lg-start",
+        "looking-glass",
+        lang,
+        "Start output",
+        UiAction::StartLookingGlass(crate::looking_glass::OutputPreferences {
+            device_id: selected.map(|d| d.id.clone()).unwrap_or_default(),
+        }),
+        selected.is_some() && !output.running && !output.loading && !dialog,
+    );
+    action(
+        v,
+        "lg-stop",
+        "looking-glass",
+        lang,
+        "Stop output",
+        UiAction::StopLookingGlass,
+        output.running || output.loading,
+    );
+    if let Some(error) = &output.error {
+        v.text("lg-error", "looking-glass", error, 14.);
+    }
+}
+fn licenses(v: &mut View, state: &UiState, lang: UiLanguage) {
+    for (section, heading, groups) in [
+        (
+            "assets",
+            "Bundled assets",
+            crate::licenses::bundled_groups(),
+        ),
+        (
+            "dependencies",
+            "Dependency packages",
+            crate::licenses::dependency_groups(),
+        ),
+    ] {
+        v.section(section, t(lang, heading));
+        for (index, group) in groups.iter().enumerate() {
+            let key = format!("license/{section}/{index}");
+            disclosure(
+                v,
+                state,
+                &key,
+                section,
+                &format!(
+                    "{} ({} {})",
+                    group.expression,
+                    group.items.len(),
+                    t(lang, "items")
+                ),
+            );
+            if !state.disclosures.contains(&key) {
+                continue;
+            }
+            v.text(
+                &format!("{key}/items"),
+                section,
+                group
+                    .items
+                    .iter()
+                    .map(|item| format!("{} {}", item.name, item.version))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                12.,
+            );
+            if group.texts.is_empty() {
+                text(
+                    v,
+                    &format!("{key}/missing"),
+                    section,
+                    lang,
+                    "These packages ship no license text. See their upstream distribution.",
+                );
+            }
+            for (index, body) in group.texts.iter().enumerate() {
+                let text_key = format!("{key}/text/{index}");
+                let title = format!(
+                    "{} — {}",
+                    body.file_name,
+                    body.body.lines().next().unwrap_or_default()
+                );
+                disclosure(v, state, &text_key, section, &title);
+                if state.disclosures.contains(&text_key) {
+                    v.text(&format!("{text_key}/body"), section, body.body, 12.);
+                }
+            }
+        }
+    }
+}
+fn review_modal(
+    v: &mut View,
+    review: &crate::license_review::VrmLicenseReview,
+    accepted: bool,
+    lang: UiLanguage,
+) {
+    v.container(
+        "review-barrier",
+        "",
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::all(px(24)),
+            ..default()
+        },
+        Color::srgba(0., 0., 0., 0.4),
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.kind = Kind::Barrier;
+    }
+    v.container(
+        "review",
+        "review-barrier",
+        Node {
+            width: px(680),
+            max_width: percent(100),
+            max_height: percent(100),
+            padding: UiRect::all(px(24)),
+            overflow: Overflow::scroll_y(),
+            ..column()
+        },
+        Color::WHITE,
+    );
+    if let Some(spec) = v.specs.last_mut() {
+        spec.kind = Kind::Modal;
+        spec.scroll = true;
+    }
+    text(v, "review-title", "review", lang, "License review");
+    v.text("review-name", "review", &review.model_name, 22.);
+    let authors = review.authors.join(", ");
+    let references = review.references.join("\n");
+    for (key, label, value) in [
+        ("version", "Version", review.version.as_deref()),
+        ("authors", "Author", Some(authors.as_str())),
+        ("contact", "Contact", review.contact_information.as_deref()),
+        ("references", "Reference", Some(references.as_str())),
+        (
+            "permission",
+            "Avatar permission",
+            review.avatar_permission.as_deref(),
+        ),
+        ("violent", "Violent", review.allow_violent_usage.as_deref()),
+        ("sexual", "Sexual", review.allow_sexual_usage.as_deref()),
+        (
+            "commercial",
+            "Commercial",
+            review.commercial_usage.as_deref(),
+        ),
+        (
+            "other-permission",
+            "Other permission",
+            review.other_permission_url.as_deref(),
+        ),
+        (
+            "modification",
+            "Modification",
+            review.modification_license.as_deref(),
+        ),
+        ("license", "License name", review.license_name.as_deref()),
+        ("license-url", "License URL", review.license_url.as_deref()),
+        (
+            "other-license",
+            "Other license URL",
+            review.other_license_url.as_deref(),
+        ),
+    ] {
+        let label = t(lang, label);
+        let value = value
+            .filter(|s| !s.is_empty())
+            .unwrap_or(t(lang, "Not specified"));
+        let key = format!("review/{key}");
+        if value.starts_with("https://") || value.starts_with("http://") {
+            v.button(
+                &key,
+                "review",
+                format!("{label}: {value}"),
+                UiCommand::Link(value.into()),
+                true,
+            );
+        } else {
+            v.text(&key, "review", format!("{label}: {value}"), 14.);
+        }
+    }
+    v.toggle(
+        "review-accepted",
+        "review",
+        t(lang, "I have reviewed this VRM's license and usage terms"),
+        UiAction::SetAvatarImportReviewAccepted {
+            accepted: !accepted,
+        },
+        accepted,
+    );
+    action(
+        v,
+        "review-cancel",
+        "review",
+        lang,
+        "Cancel",
+        UiAction::CancelAvatarImportReview,
+        true,
+    );
+    action(
+        v,
+        "review-import",
+        "review",
+        lang,
+        "Import",
+        UiAction::AcceptAvatarImportReview,
+        accepted,
+    );
+}
 
 fn avatar_label(state: AvatarLifecycleState, lang: UiLanguage) -> &'static str {
     match state {
@@ -109,1376 +1356,16 @@ fn avatar_label(state: AvatarLifecycleState, lang: UiLanguage) -> &'static str {
     }
 }
 
-fn panel_frame(gray: u8) -> Frame {
-    Frame::new()
-        .fill(Color32::from_gray(gray))
-        .inner_margin(egui::Margin::same(16))
-}
-
-fn section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
-    setup_section(ui, title, false, false, contents);
-}
-
-fn setup_section(
-    ui: &mut Ui,
-    title: &str,
-    unfinished: bool,
-    animate: bool,
-    contents: impl FnOnce(&mut Ui),
-) {
-    ui.add_space(12.0);
-    let mut frame = Frame::new()
-        .fill(Color32::WHITE)
-        .stroke(egui::Stroke::new(1.0, Color32::from_gray(220)))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(16));
-    let attention = unfinished.then(|| attention_style(ui, animate));
-    if let Some((_, shadow)) = attention {
-        frame = frame.shadow(shadow);
-    }
-    let response = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(17.0).strong());
-        ui.add_space(10.0);
-        contents(ui);
-    });
-    if let Some((stroke, _)) = attention {
-        ui.painter().rect_stroke(
-            response.response.rect,
-            CornerRadius::same(10),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-    }
-}
-
-fn attention_style(ui: &Ui, animate: bool) -> (egui::Stroke, egui::epaint::Shadow) {
-    // A smooth fade directs attention without moving controls or blinking.
-    // A three-point outline reaches full accent color at each peak, so the
-    // change remains visible on both the white cards and dark avatar preview.
-    // Timing and opacity are application choices, not Apple-prescribed values.
-    let pulse = if animate {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(33));
-        ui.input(|input| (0.5 - 0.5 * (input.time * std::f64::consts::TAU / 2.4).cos()) as f32)
-    } else {
-        0.5
-    };
-    let accent = ui.visuals().hyperlink_color;
-    (
-        egui::Stroke::new(3.0, accent.gamma_multiply(0.18 + 0.82 * pulse)),
-        egui::epaint::Shadow {
-            offset: [0, 0],
-            blur: 16,
-            spread: 2,
-            color: accent.gamma_multiply(0.04 + 0.34 * pulse),
+fn tracking_label(state: crate::ui_model::TrackingState, lang: UiLanguage) -> &'static str {
+    use crate::ui_model::TrackingState;
+    t(
+        lang,
+        match state {
+            TrackingState::Idle => "Idle",
+            TrackingState::Initializing => "Initializing",
+            TrackingState::WaitingForFace => "Waiting for a face (face the camera)",
+            TrackingState::Tracking => "Tracking",
+            TrackingState::Lost => "Face lost",
         },
     )
-}
-
-fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).color(Color32::WHITE))
-            .fill(ui.visuals().hyperlink_color)
-            .min_size(vec2(0.0, 30.0)),
-    )
-}
-
-/// Width of the left pane that lists the destinations.
-const SIDEBAR_PANEL_WIDTH: f32 = 200.0;
-/// The monitor panel frame adds 16px of margin on each side of the preview.
-const MONITOR_PANEL_PADDING: f32 = 32.0;
-/// Preview width the monitor panel aims for. Wide enough that the avatar
-/// preview reads as a real preview instead of a thumbnail; a narrower window
-/// shrinks it rather than dropping back to the compact layout.
-const MONITOR_TARGET_WIDTH: f32 = 660.0;
-/// Narrowest preview worth showing. The compact layout shows exactly this.
-const MIN_MONITOR_WIDTH: f32 = 200.0;
-/// Narrowest the settings column gets before the monitor moves above it.
-const MIN_SETTINGS_WIDTH: f32 = 400.0;
-/// Narrowest viewport that still fits the left pane, a minimum-width monitor
-/// panel, and the settings column side by side.
-const SIDEBAR_LAYOUT_MIN_WIDTH: f32 =
-    SIDEBAR_PANEL_WIDTH + MONITOR_PANEL_PADDING + MIN_MONITOR_WIDTH + MIN_SETTINGS_WIDTH;
-
-/// Below this width the side-by-side layout would squeeze either the preview or
-/// the settings page past its minimum, so the monitor moves above the settings
-/// instead.
-fn use_sidebar(width: f32) -> bool {
-    width >= SIDEBAR_LAYOUT_MIN_WIDTH
-}
-
-/// Width of the right-hand monitor panel: the target preview width on a wide
-/// window, and whatever the settings column can spare on a narrower one. The
-/// preview card is capped just under it so the frame margin never spills out.
-fn monitor_panel_width(viewport_width: f32) -> f32 {
-    (viewport_width - SIDEBAR_PANEL_WIDTH - MIN_SETTINGS_WIDTH).clamp(
-        MIN_MONITOR_WIDTH + MONITOR_PANEL_PADDING,
-        MONITOR_TARGET_WIDTH + MONITOR_PANEL_PADDING,
-    )
-}
-
-const FLOATING_CONTROL_MARGIN: f32 = 16.0;
-const FLOATING_CONTROL_SIZE: f32 = 40.0;
-/// egui-managed duration of the workspace <-> avatar-only transition. Long
-/// enough that the workspace collapse into the settings icon stays readable.
-const AVATAR_ONLY_TRANSITION_SECONDS: f32 = 0.36;
-/// Corner radius shared by the avatar monitor card and the expanding preview.
-const MONITOR_CARD_RADIUS: u8 = 8;
-/// Background of the avatar-only view. `UiShellPlugin` installs the same color
-/// as Bevy's window `ClearColor`, and the monitor card fills with it, so the
-/// small preview and the fullscreen view show the avatar on one background and
-/// their colors can be compared directly.
-pub(crate) const STUDIO_BACKGROUND: Color32 = Color32::from_rgb(43, 44, 47);
-
-/// Center of the floating settings control, and therefore the point the
-/// workspace collapses into when the avatar-only view opens.
-fn settings_icon_center(viewport: egui::Rect) -> egui::Pos2 {
-    egui::pos2(
-        viewport.right() - FLOATING_CONTROL_MARGIN - FLOATING_CONTROL_SIZE / 2.0,
-        viewport.top() + FLOATING_CONTROL_MARGIN + FLOATING_CONTROL_SIZE / 2.0,
-    )
-}
-
-fn paint_settings_glyph(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
-    let stroke = egui::Stroke::new(1.7, color);
-    let half_track = 10.0;
-    for (dy, knob_dx) in [(-6.0_f32, -3.0_f32), (0.0, 4.0), (6.0, -5.0)] {
-        let y = center.y + dy;
-        painter.line_segment(
-            [
-                egui::pos2(center.x - half_track, y),
-                egui::pos2(center.x + half_track, y),
-            ],
-            stroke,
-        );
-        painter.circle_filled(egui::pos2(center.x + knob_dx, y), 2.7, color);
-    }
-}
-
-// The floating settings control reopens the workspace from the top-right corner.
-// During a transition it fades and scales with `progress`, appearing to grow
-// out of the collapsing workspace it replaces.
-fn floating_settings_control(
-    ctx: &egui::Context,
-    state: &mut UiState,
-    lang: UiLanguage,
-    progress: f32,
-) -> egui::Response {
-    let area = egui::Area::new(Id::new("floating_settings_control"))
-        .anchor(
-            egui::Align2::RIGHT_TOP,
-            vec2(-FLOATING_CONTROL_MARGIN, FLOATING_CONTROL_MARGIN),
-        )
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(
-                vec2(FLOATING_CONTROL_SIZE, FLOATING_CONTROL_SIZE),
-                egui::Sense::click(),
-            );
-            let hover = ui
-                .ctx()
-                .animate_bool_with_time(response.id, response.hovered(), 0.12);
-            // macOS system accent blue, with the pressed and hover variants
-            // macOS applies to a filled accent button.
-            let accent = Color32::from_rgb(0, 122, 255);
-            let fill = if response.is_pointer_button_down_on() {
-                accent.gamma_multiply(0.80)
-            } else {
-                accent.gamma_multiply(1.0 + 0.18 * hover)
-            };
-            let border = Color32::from_white_alpha((50.0 + 50.0 * hover) as u8);
-            let center = rect.center();
-            let radius = FLOATING_CONTROL_SIZE / 2.0;
-            let scale = 0.75 + 0.25 * progress;
-            ui.scope(|ui| {
-                ui.multiply_opacity(progress);
-                ui.with_visual_transform(
-                    egui::emath::TSTransform::new(center.to_vec2() * (1.0 - scale), scale),
-                    |ui| {
-                        let painter = ui.painter();
-                        painter.add(
-                            egui::epaint::Shadow {
-                                offset: [0, 3],
-                                blur: 10,
-                                spread: 0,
-                                color: Color32::from_black_alpha(80),
-                            }
-                            .as_shape(rect, radius),
-                        );
-                        painter.circle_filled(center, radius, fill);
-                        painter.circle_stroke(center, radius - 0.5, egui::Stroke::new(1.0, border));
-                        paint_settings_glyph(painter, center, Color32::from_white_alpha(235));
-                    },
-                );
-            });
-            response
-        });
-    let response = area
-        .inner
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!(
-            "{} (F1)",
-            lang.pick("設定", "Settings", "设置", "설정")
-        ));
-    if response.clicked() {
-        state.set_controls_open(true);
-    }
-    response
-}
-
-fn navigation(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    lang: UiLanguage,
-) {
-    ui.add_space(12.0);
-    for pane in destinations() {
-        navigation_button(actions, ui, vm, state, pane, lang);
-    }
-}
-
-fn navigation_button(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    pane: Pane,
-    lang: UiLanguage,
-) {
-    if ui
-        .add_sized(
-            [ui.available_width(), 30.0],
-            egui::Button::selectable(vm.pane == pane, page_title(pane, lang)),
-        )
-        .clicked()
-    {
-        state.emit(actions, UiAction::SwitchPane(pane));
-    }
-}
-
-/// Full-width language rows for the left pane.
-fn language_buttons(actions: &mut ActionQueue, ui: &mut Ui, state: &mut UiState, lang: UiLanguage) {
-    ui.add_space(8.0);
-    ui.label(
-        RichText::new(lang.pick("表示言語", "Display language", "显示语言", "표시 언어"))
-            .small()
-            .weak(),
-    );
-    ui.add_space(4.0);
-    for (language, label) in LANGUAGES {
-        if ui
-            .add_sized(
-                [ui.available_width(), 24.0],
-                egui::Button::selectable(lang == language, label),
-            )
-            .clicked()
-            && lang != language
-        {
-            state.emit(actions, UiAction::SetLanguage(language));
-        }
-    }
-    ui.add_space(8.0);
-}
-
-/// Inline language buttons for the toolbar when no left pane is shown.
-fn compact_language_buttons(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    state: &mut UiState,
-    lang: UiLanguage,
-) {
-    for (language, label) in LANGUAGES {
-        if ui.selectable_label(lang == language, label).clicked() && lang != language {
-            state.emit(actions, UiAction::SetLanguage(language));
-        }
-    }
-}
-
-fn compact_navigation(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    lang: UiLanguage,
-) {
-    egui::ComboBox::from_id_salt("studio_navigation")
-        .selected_text(page_title(vm.pane, lang))
-        .show_ui(ui, |ui| {
-            for pane in destinations() {
-                if ui
-                    .selectable_label(vm.pane == pane, page_title(pane, lang))
-                    .clicked()
-                {
-                    state.emit(actions, UiAction::SwitchPane(pane));
-                }
-            }
-        });
-}
-
-fn compact_toolbar(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    lang: UiLanguage,
-) {
-    ui.horizontal_wrapped(|ui| {
-        compact_navigation(actions, ui, vm, state, lang);
-        compact_language_buttons(actions, ui, state, lang);
-    });
-}
-
-fn avatar_monitor(
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    texture: Option<AvatarPreviewTexture>,
-    max_width: f32,
-    draw_preview: bool,
-    lang: UiLanguage,
-) -> Option<egui::Rect> {
-    ui.label(
-        RichText::new(lang.pick(
-            "アバタープレビュー",
-            "Avatar preview",
-            "虚拟形象预览",
-            "아바타 미리 보기",
-        ))
-        .strong(),
-    );
-    ui.add_space(8.0);
-    let mut preview_rect = None;
-    if vm.avatar.is_ready {
-        if let Some(texture) = texture {
-            let width = ui.available_width().min(max_width);
-            let profile = texture.profile;
-            let height = width * profile.height as f32 / profile.width as f32;
-            let attention = (draw_preview && vm.camera.selected_index.is_some())
-                .then(|| attention_style(ui, vm.avatar_import_review.review.is_none()));
-            let mut frame = Frame::new()
-                .fill(STUDIO_BACKGROUND)
-                .corner_radius(CornerRadius::same(MONITOR_CARD_RADIUS));
-            if let Some((_, shadow)) = attention {
-                frame = frame.shadow(shadow);
-            }
-            let response = frame
-                .show(ui, |ui| {
-                    let size = vec2(width, height);
-                    // The expanding transition card owns the texture while the
-                    // workspace collapses; the monitor keeps its layout only,
-                    // so the preview is never drawn twice.
-                    if draw_preview {
-                        ui.add(
-                            texture
-                                .widget(size, MONITOR_CARD_RADIUS)
-                                .sense(egui::Sense::click_and_drag()),
-                        )
-                    } else {
-                        ui.allocate_exact_size(size, egui::Sense::hover()).1
-                    }
-                })
-                .inner;
-            preview_rect = Some(response.rect);
-            if let Some((stroke, _)) = attention {
-                // Paint the border inside the image rect so the glow never
-                // changes the preview's layout or transition origin.
-                ui.painter().rect_stroke(
-                    response.rect,
-                    CornerRadius::same(MONITOR_CARD_RADIUS),
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if draw_preview {
-                state.monitor_pointer_hovered = response.hovered()
-                    || (response.contains_pointer() && response.is_pointer_button_down_on());
-                if state.monitor_pointer_hovered || response.dragged() || response.drag_stopped() {
-                    state.monitor_input_size = Some(response.rect.size());
-                }
-                let hint = lang.pick(
-                    "クリックでアバターを全面表示",
-                    "Click to show the avatar full screen",
-                    "点击全屏显示虚拟形象",
-                    "클릭하여 아바타 전체 화면 표시",
-                );
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    state.set_controls_open(false);
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(lang.pick(
-                        "左ドラッグで回転、右ドラッグで移動、ホイールでズームします。",
-                        "Left-drag to orbit, right-drag to pan, and scroll to zoom.",
-                        "左键拖动旋转，右键拖动平移，滚轮缩放。",
-                        "왼쪽 드래그로 회전, 오른쪽 드래그로 이동, 휠로 확대·축소합니다.",
-                    ))
-                    .small()
-                    .weak(),
-                );
-                ui.label(RichText::new(hint).small().weak());
-            }
-        } else if draw_preview {
-            ui.spinner();
-        }
-    } else {
-        ui.label(avatar_label(vm.avatar.lifecycle, lang));
-    }
-    preview_rect
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the pane draws from one argument per widget input, so each widget reads exactly the state it is given"
-)]
-pub(crate) fn render_studio(
-    actions: &mut ActionQueue,
-    ctx: &egui::Context,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    diagnostics: &DiagnosticsSnapshot,
-    error: Option<&ErrorPresentation>,
-    preview: &PreviewState,
-    landmarks: &PreviewLandmarkState,
-    avatar_mirror: AvatarMotionMirror,
-    camera_texture: Option<TextureId>,
-    avatar_texture: Option<AvatarPreviewTexture>,
-    dialog_active: bool,
-    lang: UiLanguage,
-) -> bool {
-    state.monitor_pointer_hovered = false;
-    state.monitor_input_size = None;
-    let viewport = ctx.viewport_rect();
-    // `avatar_only` is the single linear animation clock: 0.0 is the
-    // workspace, 1.0 is the fullscreen avatar. egui stores it per `Id`,
-    // advances it while it requests repaints, and reverses from the current
-    // value when F1 toggles. Each element below shapes its own curve so the
-    // collapse into the settings icon is the primary, readable motion.
-    let avatar_only = ctx.animate_bool_with_time(
-        Id::new("studio_avatar_only_transition"),
-        !state.controls_open,
-        AVATAR_ONLY_TRANSITION_SECONDS,
-    );
-    state.avatar_only_progress = avatar_only;
-    let transitioning = avatar_only > 0.0 && avatar_only < 1.0;
-    // The workspace holds its size, then accelerates into the icon.
-    let collapse = egui::emath::easing::quadratic_in(avatar_only);
-    // The preview card trails the collapse, then finishes fullscreen.
-    let expand =
-        egui::emath::easing::cubic_out(egui::emath::remap_clamp(avatar_only, 0.3..=1.0, 0.0..=1.0));
-    // The workspace stays opaque while collapsing and only fades at the end,
-    // so the shrink itself is what the viewer tracks.
-    let fade = egui::emath::easing::quadratic_in(egui::emath::remap_clamp(
-        avatar_only,
-        0.6..=1.0,
-        0.0..=1.0,
-    ));
-    let floating_control =
-        (avatar_only > 0.0).then(|| floating_settings_control(ctx, state, lang, collapse));
-    if avatar_only >= 1.0 {
-        let over_ui = ctx
-            .input(|input| input.pointer.interact_pos())
-            .is_some_and(|pos| floating_control.is_some_and(|control| control.rect.contains(pos)));
-        return render_avatar_import_review(actions, ctx, vm, state, lang, over_ui);
-    }
-    let sidebar = use_sidebar(viewport.width());
-    let mut root = Ui::new(
-        ctx.clone(),
-        Id::new("studio_root"),
-        egui::UiBuilder::new()
-            .layer_id(egui::LayerId::background())
-            .max_rect(viewport),
-    );
-    let previous_monitor_rect = state.monitor_image_rect;
-    let mut monitor_rect = previous_monitor_rect;
-    let mut draw_workspace = |ui: &mut Ui| {
-        let mut workspace = ui.new_child(egui::UiBuilder::new().id(Id::new("studio_workspace")));
-        let ui = &mut workspace;
-        if sidebar {
-            egui::Panel::left("studio_sidebar")
-                .exact_size(SIDEBAR_PANEL_WIDTH)
-                .resizable(false)
-                .frame(panel_frame(242))
-                .show(ui, |ui| {
-                    egui::Panel::bottom("studio_sidebar_language")
-                        .resizable(false)
-                        .frame(Frame::new())
-                        .show(ui, |ui| language_buttons(actions, ui, state, lang));
-                    egui::ScrollArea::vertical()
-                        .show(ui, |ui| navigation(actions, ui, vm, state, lang));
-                });
-            let panel = monitor_panel_width(viewport.width());
-            egui::Panel::right("studio_monitor")
-                .exact_size(panel)
-                .resizable(false)
-                // egui 0.36 reserves an outer pixel for the separator; the
-                // custom monitor frame already defines its exact padding.
-                .show_separator_line(false)
-                .frame(panel_frame(250))
-                .show(ui, |ui| {
-                    if let Some(rect) = avatar_monitor(
-                        ui,
-                        vm,
-                        state,
-                        avatar_texture,
-                        panel - MONITOR_PANEL_PADDING,
-                        !transitioning,
-                        lang,
-                    ) {
-                        monitor_rect = Some(rect);
-                    }
-                });
-        } else {
-            egui::Panel::top("studio_toolbar")
-                .resizable(false)
-                .frame(panel_frame(250))
-                .show(ui, |ui| compact_toolbar(actions, ui, vm, state, lang));
-            // On smaller windows keep the monitor outside the settings scroll area.
-            egui::Panel::top("studio_compact_monitor")
-                .resizable(false)
-                .frame(panel_frame(250))
-                .show(ui, |ui| {
-                    if let Some(rect) = avatar_monitor(
-                        ui,
-                        vm,
-                        state,
-                        avatar_texture,
-                        MIN_MONITOR_WIDTH,
-                        !transitioning,
-                        lang,
-                    ) {
-                        monitor_rect = Some(rect);
-                    }
-                });
-        }
-        egui::CentralPanel::default()
-            .frame(panel_frame(247))
-            .show(ui, |ui| {
-                ui.push_id(("studio_page", vm.pane as u8), |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt(("studio_detail", vm.pane as u8))
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new(page_title(vm.pane, lang)).size(26.0).strong());
-                            if let Some(error) = error {
-                                section(
-                                    ui,
-                                    lang.pick(
-                                        "操作を確認してください",
-                                        "Check this operation",
-                                        "请检查此操作",
-                                        "작업을 확인하세요",
-                                    ),
-                                    |ui| {
-                                        ui.label(&error.user_message);
-                                        for action in &error.suggested_actions {
-                                            let label = match action {
-                                                UiAction::RefreshCameras => lang.pick(
-                                                    "カメラを再検出",
-                                                    "Refresh cameras",
-                                                    "重新检测摄像头",
-                                                    "카메라 새로 고침",
-                                                ),
-                                                UiAction::RetryAfterError => lang.pick(
-                                                    "再試行",
-                                                    "Retry",
-                                                    "重试",
-                                                    "다시 시도",
-                                                ),
-                                                UiAction::DismissError => {
-                                                    lang.pick("閉じる", "Dismiss", "关闭", "닫기")
-                                                }
-                                                _ => continue,
-                                            };
-                                            if ui.button(label).clicked() {
-                                                state.emit(actions, action.clone());
-                                            }
-                                        }
-                                    },
-                                );
-                            }
-                            match vm.pane {
-                                Pane::VrmCamera => {
-                                    vrm_page(actions, ui, vm, state, dialog_active, lang);
-                                    camera_select_page(actions, ui, vm, state, dialog_active, lang);
-                                }
-                                Pane::PoseCamera => {
-                                    calibration_page(actions, ui, vm, state, lang);
-                                    camera_status_page(
-                                        actions,
-                                        ui,
-                                        vm,
-                                        state,
-                                        preview,
-                                        landmarks,
-                                        camera_texture,
-                                        avatar_mirror,
-                                        lang,
-                                    );
-                                }
-                                Pane::ExpressionKeys => {
-                                    expression_keys_page(actions, ui, vm, state, lang)
-                                }
-                                Pane::NdiOutput => output_page(actions, ui, vm, state, lang),
-                                Pane::LookingGlassOutput => {
-                                    looking_glass::page(actions, ui, vm, state, dialog_active, lang)
-                                }
-                                Pane::Diagnostics => diagnostics_page(ui, vm, diagnostics, lang),
-                                Pane::OssLicenses => oss_licenses_page(ui, lang),
-                            }
-                            ui.add_space(16.0);
-                        });
-                });
-            });
-    };
-    if transitioning {
-        paint_avatar_transition(
-            &mut root,
-            viewport,
-            expand,
-            avatar_texture,
-            previous_monitor_rect,
-        );
-        let transform = egui::emath::TSTransform::new(
-            settings_icon_center(viewport).to_vec2() * collapse,
-            1.0 - collapse,
-        );
-        root.multiply_opacity(1.0 - fade);
-        root.with_visual_transform(transform, &mut draw_workspace);
-        transition_input_blocker(ctx, viewport);
-    } else {
-        root.with_visual_transform(egui::emath::TSTransform::IDENTITY, &mut draw_workspace);
-    }
-    state.monitor_image_rect = monitor_rect;
-    if dialog_active || vm.avatar_import_review.review.is_some() || egui::Popup::is_any_open(ctx) {
-        state.monitor_pointer_hovered = false;
-        state.monitor_input_size = None;
-    }
-    let over_ui = ctx
-        .input(|input| input.pointer.interact_pos())
-        .is_some_and(|pos| viewport.contains(pos));
-    render_avatar_import_review(actions, ctx, vm, state, lang, over_ui)
-}
-
-/// Paints the avatar preview card expanding from the monitor rectangle to the
-/// whole viewport. Drawn before the workspace, so the collapsing panels stay
-/// on top of it while it grows underneath; `expand` is already delayed and
-/// eased so the workspace collapse remains the primary motion.
-fn paint_avatar_transition(
-    root: &mut Ui,
-    viewport: egui::Rect,
-    expand: f32,
-    texture: Option<AvatarPreviewTexture>,
-    monitor_rect: Option<egui::Rect>,
-) {
-    // Mask the live 3D scene with the avatar-only background: the workspace is
-    // translucent during the transition, and the card must be the only avatar
-    // surface the viewer can read.
-    root.painter()
-        .rect_filled(viewport, CornerRadius::ZERO, STUDIO_BACKGROUND);
-    let (Some(texture), Some(monitor)) = (texture, monitor_rect) else {
-        return;
-    };
-    let card = monitor.lerp_towards(&viewport, expand);
-    let radius = ((1.0 - expand) * f32::from(MONITOR_CARD_RADIUS)).round() as u8;
-    let background_alpha = (255.0 * (1.0 - expand)).round() as u8;
-    root.painter().rect_filled(
-        card,
-        CornerRadius::same(radius),
-        Color32::from_rgba_unmultiplied(
-            STUDIO_BACKGROUND.r(),
-            STUDIO_BACKGROUND.g(),
-            STUDIO_BACKGROUND.b(),
-            background_alpha,
-        ),
-    );
-    let overlay = root.new_child(
-        egui::UiBuilder::new()
-            .id_salt("studio_transition_preview")
-            .max_rect(viewport),
-    );
-    texture.widget(card.size(), radius).paint_at(&overlay, card);
-}
-
-/// Swallows pointer input while the workspace is visually transformed away
-/// from its layout rectangles. The floating settings control lives in a higher
-/// layer and therefore stays clickable.
-fn transition_input_blocker(ctx: &egui::Context, viewport: egui::Rect) {
-    egui::Area::new(Id::new("studio_transition_input_blocker"))
-        .order(egui::Order::Middle)
-        .fixed_pos(viewport.min)
-        .show(ctx, |ui| {
-            ui.allocate_exact_size(viewport.size(), egui::Sense::click_and_drag());
-        });
-}
-
-fn import_controls(
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    active: bool,
-    lang: UiLanguage,
-) {
-    if let Some(model) = &vm.avatar.imported_model {
-        ui.label(RichText::new(&model.name).strong());
-        ui.label(match model.generation {
-            crate::import::VrmGeneration::Vrm0 => "VRM 0.x",
-            crate::import::VrmGeneration::Vrm1 => "VRM 1.0",
-        });
-    }
-    ui.label(avatar_label(vm.avatar.lifecycle, lang));
-    if primary_button(
-        ui,
-        lang.pick("VRMを読み込む…", "Choose VRM…", "选择VRM…", "VRM 불러오기…"),
-        !active,
-    )
-    .clicked()
-    {
-        state.import_requested = true;
-    }
-    ui.label(
-        RichText::new(lang.pick(
-            "VRM 0.x / 1.0。ファイルをウインドウにドロップしても読み込めます。",
-            "VRM 0.x / 1.0. You can also drop a file into this window.",
-            "支持VRM 0.x / 1.0，也可将文件拖入窗口。",
-            "VRM 0.x / 1.0을 지원합니다. 파일을 창에 끌어 놓아도 됩니다.",
-        ))
-        .small()
-        .weak(),
-    );
-}
-
-fn vrm_page(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    dialog_active: bool,
-    lang: UiLanguage,
-) {
-    setup_section(
-        ui,
-        lang.pick("モデル", "Model", "模型", "모델"),
-        matches!(
-            vm.avatar.lifecycle,
-            AvatarLifecycleState::None | AvatarLifecycleState::Failed
-        ),
-        !dialog_active && vm.avatar_import_review.review.is_none(),
-        |ui| {
-            import_controls(ui, vm, state, dialog_active, lang);
-            if vm.avatar.imported_model.is_some()
-                && ui
-                    .button(lang.pick(
-                        "アバターを解除",
-                        "Unload avatar",
-                        "卸载虚拟形象",
-                        "아바타 해제",
-                    ))
-                    .clicked()
-            {
-                state.emit(actions, UiAction::UnloadAvatar);
-            }
-            if vm.avatar.load_failed
-                && ui
-                    .button(lang.pick("再読み込み", "Retry load", "重新加载", "다시 불러오기"))
-                    .clicked()
-            {
-                state.emit(actions, UiAction::RetryAfterError);
-            }
-        },
-    );
-}
-
-/// Per-model default arm pose sliders, shown on the calibration page.
-fn arm_pose_section(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    lang: UiLanguage,
-) {
-    let Some(target) = vm.model_target.as_ref() else {
-        return;
-    };
-    section(
-        ui,
-        lang.pick("腕の姿勢", "Arm pose", "手臂姿势", "팔 자세"),
-        |ui| {
-            ui.label(lang.pick(
-                "このモデルの設定として保存されます。",
-                "Saved for this model.",
-                "设置将为此模型保存。",
-                "이 모델의 설정으로 저장됩니다.",
-            ));
-            let mut profile = vm.arm_pose.profile;
-            let mut drop_degrees = profile.arm_drop_radians.to_degrees();
-            let mut curl_degrees = profile.finger_curl_radians.to_degrees();
-            let mut changed = ui
-                .add(
-                    egui::Slider::new(&mut drop_degrees, 0.0..=90.0).text(lang.pick(
-                        "腕下げ",
-                        "Arm drop",
-                        "手臂下垂",
-                        "팔 내리기",
-                    )),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut profile.reach_ratio, 0.01..=1.0).text(lang.pick(
-                        "リーチ比",
-                        "Reach ratio",
-                        "伸展比例",
-                        "뻗기 비율",
-                    )),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut profile.forward_hand_offset_ratio, -1.0..=1.0).text(
-                        lang.pick(
-                            "前方オフセット",
-                            "Forward offset",
-                            "前向偏移",
-                            "앞쪽 오프셋",
-                        ),
-                    ),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut profile.elbow_pole_offset_ratio, 0.0..=1.0)
-                        .text(lang.pick("肘の位置", "Elbow pole", "肘部位置", "팔꿈치 위치")),
-                )
-                .changed();
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut curl_degrees, 0.0..=90.0).text(lang.pick(
-                        "指の曲げ",
-                        "Finger curl",
-                        "手指弯曲",
-                        "손가락 굽힘",
-                    )),
-                )
-                .changed();
-            if changed {
-                profile.arm_drop_radians = drop_degrees.to_radians();
-                profile.finger_curl_radians = curl_degrees.to_radians();
-                state.emit(
-                    actions,
-                    UiAction::SetArmPoseProfile {
-                        target: target.clone(),
-                        profile: ArmPoseProfileOverride::from_profile(profile),
-                    },
-                );
-            }
-            if vm.arm_pose.has_override
-                && ui
-                    .button(lang.pick(
-                        "自動に戻す",
-                        "Reset to automatic",
-                        "恢复自动",
-                        "자동으로 되돌리기",
-                    ))
-                    .clicked()
-            {
-                state.emit(
-                    actions,
-                    UiAction::ResetArmPoseProfile {
-                        target: target.clone(),
-                    },
-                );
-            }
-        },
-    );
-}
-
-fn calibration_page(
-    actions: &mut ActionQueue,
-    ui: &mut Ui,
-    vm: &UiViewModel,
-    state: &mut UiState,
-    lang: UiLanguage,
-) {
-    section(
-        ui,
-        lang.pick("中立姿勢", "Neutral pose", "自然姿势", "중립 자세"),
-        |ui| {
-            ui.label(lang.pick(
-                "カメラに向かい、自然な表情で開始してください。",
-                "Face the camera with a relaxed expression.",
-                "面向摄像头，保持自然表情后开始。",
-                "카메라를 향해 편안한 표정으로 시작하세요.",
-            ));
-            if vm.calibration.is_calibrating {
-                ui.label(lang.pick(
-                    "顔を検出したら中立姿勢を更新します。カメラに顔を映してください。",
-                    "The neutral pose will update when a face is detected. Face the camera.",
-                    "检测到脸部后将更新自然姿势。请面向摄像头。",
-                    "얼굴이 감지되면 중립 자세를 갱신합니다. 카메라를 바라보세요.",
-                ));
-                if ui
-                    .button(lang.pick("キャンセル", "Cancel", "取消", "취소"))
-                    .clicked()
-                {
-                    state.emit(actions, UiAction::CancelCalibration);
-                }
-            } else if vm.calibration.is_complete {
-                ui.label(lang.pick(
-                    "キャリブレーション完了",
-                    "Calibrated",
-                    "校准完成",
-                    "캘리브레이션 완료",
-                ));
-                if ui
-                    .button(lang.pick("やり直す", "Redo", "重新校准", "다시 하기"))
-                    .clicked()
-                {
-                    state.emit(actions, UiAction::RetryCalibration);
-                }
-            } else {
-                if vm.tracking.state == TrackingState::WaitingForFace {
-                    ui.label(lang.pick(
-                        "顔の検出待ちです。最初に検出した顔から中立姿勢を自動設定します。",
-                        "Waiting for a face. The first detected face sets the neutral pose automatically.",
-                        "正在等待检测脸部。首次检测到的脸部会自动设置自然姿势。",
-                        "얼굴 감지를 기다리고 있습니다. 처음 감지된 얼굴로 중립 자세를 자동 설정합니다.",
-                    ));
-                }
-                if primary_button(
-                    ui,
-                    lang.pick(
-                        "キャリブレーション開始",
-                        "Begin calibration",
-                        "开始校准",
-                        "캘리브레이션 시작",
-                    ),
-                    vm.can_calibrate(),
-                )
-                .clicked()
-                {
-                    state.emit(actions, UiAction::BeginCalibration);
-                }
-                if !vm.can_calibrate() {
-                    ui.label(lang.pick(
-                        "VRMとカメラを選択し、映像が届くまでお待ちください。",
-                        "Select a VRM and camera, then wait for the camera feed.",
-                        "请选择VRM和摄像头，并等待摄像头影像。",
-                        "VRM과 카메라를 선택하고 영상이 들어올 때까지 기다리세요.",
-                    ));
-                }
-            }
-            if let Some(score) = vm.calibration.quality_score {
-                ui.label(format!(
-                    "{}: {:.0}%",
-                    lang.pick("品質", "Quality", "质量", "품질"),
-                    score * 100.0
-                ));
-            }
-            if let Some(reason) = &vm.calibration.last_reject_reason {
-                ui.label(format!(
-                    "{}: {reason}",
-                    lang.pick("詳細", "Details", "详情", "세부 정보")
-                ));
-            }
-        },
-    );
-    section(
-        ui,
-        lang.pick("腕のトラッキング", "Arm tracking", "手臂跟踪", "팔 트래킹"),
-        |ui| {
-            if ui
-                .add_enabled(
-                    vm.arm_tracking_enabled,
-                    egui::Button::new(lang.pick(
-                        "腕の長さを再校正",
-                        "Recalibrate arm length",
-                        "重新校准手臂长度",
-                        "팔 길이 재보정",
-                    )),
-                )
-                .clicked()
-            {
-                state.emit(actions, UiAction::RecalibrateArms);
-            }
-            ui.label(
-                RichText::new(lang.pick(
-                    "肩・肘・手首に加えて手も画面に入れてください。",
-                    "Keep the hands in frame along with the shoulders, elbows, and wrists.",
-                    "请将手与肩、肘、手腕一起保持在画面内。",
-                    "어깨, 팔꿈치, 손목과 함께 손도 화면에 유지하세요.",
-                ))
-                .small()
-                .weak(),
-            );
-        },
-    );
-    arm_pose_section(actions, ui, vm, state, lang);
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::expect_used)]
-    use super::*;
-    #[test]
-    fn compact_layout_keeps_navigation_and_a_persistent_monitor() {
-        assert!(!use_sidebar(720.0));
-        assert!(use_sidebar(1600.0));
-        let destinations: Vec<Pane> = destinations().collect();
-        assert_eq!(destinations.len(), 7);
-        assert!(
-            destinations
-                .windows(2)
-                .any(|pair| pair == [Pane::NdiOutput, Pane::LookingGlassOutput])
-        );
-        assert_eq!(destinations.first(), Some(&Pane::VrmCamera));
-        assert!(destinations.contains(&Pane::PoseCamera));
-        assert!(destinations.contains(&Pane::ExpressionKeys));
-        assert!(destinations.contains(&Pane::NdiOutput));
-        assert!(destinations.contains(&Pane::Diagnostics));
-        assert_eq!(destinations.last(), Some(&Pane::OssLicenses));
-    }
-
-    /// The regression: a 1280px window used to fall back to the compact layout
-    /// and a 200px preview even though the side-by-side layout still fits.
-    #[test]
-    fn the_preview_stays_wide_near_1280_and_the_layout_switches_only_at_its_minimum() {
-        let preview = |width: f32| monitor_panel_width(width) - MONITOR_PANEL_PADDING;
-        // Wide windows get the full target; 1280 gets a preview that is still
-        // three times the one the old 1292px threshold fell back to.
-        assert_eq!(preview(1600.0), MONITOR_TARGET_WIDTH);
-        assert_eq!(preview(1280.0), 648.0);
-        assert_eq!(preview(1000.0), 368.0);
-        assert!(use_sidebar(SIDEBAR_LAYOUT_MIN_WIDTH));
-        assert!(!use_sidebar(SIDEBAR_LAYOUT_MIN_WIDTH - 1.0));
-        for width in [SIDEBAR_LAYOUT_MIN_WIDTH, 900.0, 1280.0, 1600.0, 2400.0] {
-            assert!(use_sidebar(width), "{width} keeps the side-by-side layout");
-            assert!(
-                width - SIDEBAR_PANEL_WIDTH - monitor_panel_width(width) >= MIN_SETTINGS_WIDTH,
-                "{width} keeps the settings column usable"
-            );
-        }
-    }
-
-    /// The width the monitor card really gets, measured through the rendered
-    /// panels rather than through the width arithmetic alone.
-    fn rendered_preview_width(viewport_width: f32) -> f32 {
-        let mut actions = ActionQueue::default();
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                vec2(viewport_width, 900.0),
-            )),
-            ..Default::default()
-        };
-        let mut vm = UiViewModel::default();
-        vm.avatar.is_ready = true;
-        vm.avatar.lifecycle = AvatarLifecycleState::Ready;
-        let mut state = UiState::default();
-        crate::ui::run_headless_ui(&ctx, input, |ui| {
-            render_studio(
-                &mut actions,
-                ui.ctx(),
-                &vm,
-                &mut state,
-                &DiagnosticsSnapshot::default(),
-                None,
-                &PreviewState::default(),
-                &PreviewLandmarkState::default(),
-                AvatarMotionMirror::default(),
-                None,
-                Some(AvatarPreviewTexture::new(
-                    egui::TextureId::User(1),
-                    vtuber_core::VideoOutputProfile::default(),
-                )),
-                false,
-                UiLanguage::Ja,
-            );
-        });
-        state.monitor_image_rect.map_or(0.0, |rect| rect.width())
-    }
-
-    #[test]
-    fn preview_accepts_pointer_gestures_in_wide_and_compact_layouts() {
-        let mut actions = ActionQueue::default();
-        for width in [1600.0, 700.0] {
-            for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
-                let ctx = egui::Context::default();
-                let mut state = UiState::default();
-                let mut vm = UiViewModel::default();
-                vm.avatar.is_ready = true;
-                vm.avatar.lifecycle = AvatarLifecycleState::Ready;
-                let mut render = |state: &mut UiState, events: Vec<egui::Event>, dialog_active| {
-                    crate::ui::run_headless_ui(
-                        &ctx,
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                vec2(width, 900.0),
-                            )),
-                            events,
-                            ..Default::default()
-                        },
-                        |ui| {
-                            render_studio(
-                                &mut actions,
-                                ui.ctx(),
-                                &vm,
-                                state,
-                                &DiagnosticsSnapshot::default(),
-                                None,
-                                &PreviewState::default(),
-                                &PreviewLandmarkState::default(),
-                                AvatarMotionMirror::default(),
-                                None,
-                                Some(AvatarPreviewTexture::new(
-                                    egui::TextureId::User(1),
-                                    vtuber_core::VideoOutputProfile::default(),
-                                )),
-                                dialog_active,
-                                UiLanguage::Ja,
-                            );
-                        },
-                    );
-                };
-                // Let egui finish panel sizing and register widgets for hit testing.
-                render(&mut state, vec![], false);
-                render(&mut state, vec![], false);
-                let rect = state.monitor_image_rect.expect("preview rectangle");
-                let start = rect.center();
-                let pointer_button = |pos, pressed| egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                };
-                render(&mut state, vec![egui::Event::PointerMoved(start)], false);
-                assert!(
-                    state.monitor_pointer_hovered,
-                    "width={width}, button={button:?}, rect={rect:?}, current={:?}",
-                    state.monitor_image_rect
-                );
-                render(
-                    &mut state,
-                    vec![egui::Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Line,
-                        delta: vec2(0.0, 1.0),
-                        modifiers: egui::Modifiers::NONE,
-                        phase: egui::TouchPhase::Move,
-                    }],
-                    false,
-                );
-                assert!(state.monitor_pointer_hovered, "wheel remains camera input");
-                render(&mut state, vec![pointer_button(start, true)], false);
-                assert!(state.monitor_pointer_hovered);
-                let end = start + vec2(30.0, 20.0);
-                render(&mut state, vec![egui::Event::PointerMoved(end)], false);
-                assert_eq!(state.monitor_input_size, Some(rect.size()));
-                render(&mut state, vec![pointer_button(end, false)], false);
-                assert!(
-                    state.controls_open,
-                    "drag release must not open full screen"
-                );
-
-                render(&mut state, vec![], true);
-                assert!(
-                    !state.monitor_pointer_hovered,
-                    "dialog blocks preview input"
-                );
-                assert_eq!(state.monitor_input_size, None);
-                render(
-                    &mut state,
-                    vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
-                    false,
-                );
-                assert!(
-                    !state.monitor_pointer_hovered,
-                    "outside preview is settings UI"
-                );
-                assert_eq!(state.monitor_input_size, None);
-
-                // A plain click still opens the avatar-only view.
-                if button == egui::PointerButton::Primary {
-                    render(&mut state, vec![egui::Event::PointerMoved(start)], false);
-                    render(&mut state, vec![pointer_button(start, true)], false);
-                    render(&mut state, vec![pointer_button(start, false)], false);
-                    assert!(!state.controls_open);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_rendered_preview_matches_the_layout_at_each_width() {
-        assert_eq!(rendered_preview_width(1600.0), MONITOR_TARGET_WIDTH);
-        assert_eq!(rendered_preview_width(1280.0), 648.0);
-        assert_eq!(rendered_preview_width(900.0), 268.0);
-        // Below the minimum the monitor moves above the settings and keeps the
-        // same narrow preview the compact layout has always shown.
-        assert_eq!(
-            rendered_preview_width(SIDEBAR_LAYOUT_MIN_WIDTH - 1.0),
-            MIN_MONITOR_WIDTH
-        );
-    }
-
-    #[test]
-    fn floating_control_reopens_settings_on_click() {
-        let ctx = egui::Context::default();
-        let mut state = UiState::default();
-        state.set_controls_open(false);
-        // Frame 1 is the area sizing pass (invisible); frame 2 registers the
-        // interactive widget for egui's next-frame hit test.
-        crate::ui::run_headless_ui(&ctx, egui::RawInput::default(), |ui| {
-            floating_settings_control(ui.ctx(), &mut state, UiLanguage::Ja, 1.0);
-        });
-        let mut rect = egui::Rect::NOTHING;
-        crate::ui::run_headless_ui(&ctx, egui::RawInput::default(), |ui| {
-            rect = floating_settings_control(ui.ctx(), &mut state, UiLanguage::Ja, 1.0).rect;
-        });
-        assert!(!state.controls_open);
-        assert!(rect.width() > 0.0 && rect.height() > 0.0);
-        let pos = rect.center();
-        let mut input = egui::RawInput::default();
-        input.events.push(egui::Event::PointerMoved(pos));
-        for pressed in [true, false] {
-            input.events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::default(),
-            });
-        }
-        crate::ui::run_headless_ui(&ctx, input, |ui| {
-            floating_settings_control(ui.ctx(), &mut state, UiLanguage::Ja, 1.0);
-        });
-        assert!(state.controls_open);
-    }
-
-    #[test]
-    fn transition_card_expands_from_the_monitor_to_the_whole_viewport() {
-        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0));
-        let monitor = egui::Rect::from_min_size(egui::pos2(940.0, 60.0), vec2(268.0, 150.75));
-        assert_eq!(monitor.lerp_towards(&viewport, 0.0), monitor);
-        assert_eq!(monitor.lerp_towards(&viewport, 1.0), viewport);
-        let half = monitor.lerp_towards(&viewport, 0.5);
-        assert!(half.min.x < monitor.min.x && half.max.x > monitor.max.x);
-        assert!(half.min.y < monitor.min.y && half.max.y > monitor.max.y);
-    }
-
-    #[test]
-    fn collapse_transform_converges_on_the_settings_icon() {
-        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0));
-        let icon = settings_icon_center(viewport);
-        let transformed = |progress: f32| {
-            let transform = egui::emath::TSTransform::new(
-                settings_icon_center(viewport).to_vec2() * progress,
-                1.0 - progress,
-            );
-            (
-                transform.mul_pos(viewport.min),
-                transform.mul_pos(viewport.max),
-            )
-        };
-        assert_eq!(transformed(0.0), (viewport.min, viewport.max));
-        let (min, max) = transformed(1.0);
-        assert!(min.distance(icon) < f32::EPSILON);
-        assert!(max.distance(icon) < f32::EPSILON);
-        let (min, max) = transformed(0.5);
-        assert!(min.x > viewport.min.x && max.x < viewport.max.x);
-    }
-
-    #[test]
-    fn transition_advances_and_paints_the_collapsing_workspace() {
-        let mut actions = ActionQueue::default();
-        let ctx = egui::Context::default();
-        let input = || egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                vec2(1280.0, 720.0),
-            )),
-            ..Default::default()
-        };
-        let mut vm = UiViewModel::default();
-        vm.avatar.is_ready = true;
-        vm.avatar.lifecycle = AvatarLifecycleState::Ready;
-        let mut state = UiState::default();
-        let diagnostics = DiagnosticsSnapshot::default();
-        let preview = PreviewState::default();
-        let landmarks = PreviewLandmarkState::default();
-        let mut render = |state: &mut UiState| {
-            crate::ui::run_headless_ui(&ctx, input(), |ui| {
-                render_studio(
-                    &mut actions,
-                    ui.ctx(),
-                    &vm,
-                    state,
-                    &diagnostics,
-                    None,
-                    &preview,
-                    &landmarks,
-                    AvatarMotionMirror::default(),
-                    None,
-                    Some(AvatarPreviewTexture::new(
-                        egui::TextureId::User(1),
-                        vtuber_core::VideoOutputProfile::default(),
-                    )),
-                    false,
-                    UiLanguage::Ja,
-                );
-            });
-        };
-        render(&mut state);
-        assert_eq!(state.avatar_only_progress, 0.0);
-        assert!(state.monitor_image_rect.is_some());
-        state.set_controls_open(false);
-        let mut saw_mid_transition = false;
-        for _ in 0..40 {
-            render(&mut state);
-            let progress = state.avatar_only_progress;
-            saw_mid_transition |= progress > 0.0 && progress < 1.0;
-        }
-        assert!(
-            saw_mid_transition,
-            "the transition must animate over frames"
-        );
-        assert_eq!(state.avatar_only_progress, 1.0);
-    }
-
-    #[test]
-    fn the_license_page_renders_every_group_in_every_language() {
-        for lang in [
-            UiLanguage::Ja,
-            UiLanguage::En,
-            UiLanguage::Zh,
-            UiLanguage::Ko,
-        ] {
-            let ctx = egui::Context::default();
-            crate::ui::run_headless_ui(&ctx, egui::RawInput::default(), |ui| {
-                oss_licenses_page(ui, lang);
-            });
-        }
-    }
-
-    #[test]
-    fn every_destination_has_a_label_in_all_four_languages() {
-        for pane in destinations() {
-            for lang in [
-                UiLanguage::Ja,
-                UiLanguage::En,
-                UiLanguage::Zh,
-                UiLanguage::Ko,
-            ] {
-                assert!(!page_title(pane, lang).is_empty());
-            }
-        }
-    }
 }

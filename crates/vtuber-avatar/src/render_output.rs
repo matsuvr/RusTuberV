@@ -182,7 +182,7 @@ pub struct AvatarViewportSnapshot {
     pub projection: Option<PerspectiveProjection>,
 }
 
-/// Dedicated transparent avatar-only camera; never an egui context.
+/// Dedicated transparent avatar-only camera; never an UI context.
 #[derive(Component, Debug)]
 pub struct AvatarOutputCamera;
 

@@ -28,11 +28,10 @@ authors = ["RusTuberV contributors"]
 repository = "https://github.com/matsuvr/RusTuberV"
 
 [workspace.dependencies]
-bevy = "=0.20.0"
+bevy = { version = "=0.20.0", features = ["bevy_ui_widgets", "complex_script_segmentation"] }
 bevy_looking_glass = { git = "https://github.com/matsuvr/bevy-looking-glass-rs", rev = "bd5ced058c85898bf0eb92d637a0a75e7b7f9a0b", version = "=0.1.1" }
 bevy_vrm1 = { git = "https://github.com/not-elm/bevy_vrm1", tag = "v0.10.0" }
 mediapipe = { git = "https://github.com/nikicat/mediapipe-rs", rev = "527037fa0fe1339750140283930bbb9560460e9e", version = "=0.1.0" }
-bevy_egui = { version = "=0.43.1", default-features = false, features = ["default_fonts", "render", "open_url"] }
 rfd = { version = "=0.17.2", default-features = false }
 
 # ADR-009 fixes mediapipe-rs at this revision. It is vendored under
