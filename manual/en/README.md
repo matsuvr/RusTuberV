@@ -22,7 +22,7 @@ For streaming or recording, install [OBS Studio](https://obsproject.com/) as wel
 
 ### Open the application
 
-On Windows, double-click **RusTuberV.exe** in the application folder. If you received a ZIP file, right-click it and choose **Extract All** before opening the app.
+On Windows, open the `.msix` file to install the app, then launch **RusTuberV** from the Start menu. For the ZIP edition, right-click the ZIP and choose **Extract All**, then open **RusTuberV.exe** in the extracted folder.
 
 **Keep the folder's contents together.** Run RusTuberV.exe from the extracted folder.
 
@@ -193,7 +193,7 @@ NDI® is a registered trademark of Vizrt NDI AB.
 
 ### Startup checks
 
-Extract the entire ZIP and keep all bundled files together. On Windows, a startup error dialog shows the cause and the affected configuration file or managed folder path.
+For the ZIP edition, extract the entire archive and keep all bundled files together. On Windows, a startup error dialog shows the cause and the affected configuration file or managed folder path.
 
 For a `settings.toml` or `tracking_profile.toml` error, back up the indicated file and check its TOML syntax and configuration version. If a newer app version saved the settings, use a compatible app version. For access errors, check read/write permissions at the displayed path. Include the app version and the complete error text when reporting a problem.
 

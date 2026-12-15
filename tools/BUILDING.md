@@ -83,7 +83,7 @@ LLVMの`libunwind.dll`とライセンスも同梱します。
 .\tools\package-windows.ps1 -Version 0.2.3
 ```
 
-`release/`に`win-RusTuberV-0.2.3-x64.zip`と同名の`.zip.sha256`ファイルが生成されます。パッケージにはライセンス文書、設定、利用マニュアルも含まれます。Macの配布ZIPは`mac-RusTuberV-<バージョン>-arm64.zip`形式です。
+`release/`に`win-RusTuberV-0.2.3-x64.zip`と同名の`.zip.sha256`ファイルが生成されます。パッケージにはライセンス文書、設定、利用マニュアルも含まれます。Windowsインストーラーの作成と署名は[MSIXインストーラーの配布手順](RELEASING.md#msixインストーラー)を参照してください。Macの配布ZIPは`mac-RusTuberV-<バージョン>-arm64.zip`形式です。
 
 ### 基本構成でのビルド
 

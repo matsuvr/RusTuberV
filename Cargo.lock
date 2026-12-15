@@ -4254,7 +4254,7 @@ dependencies = [
 
 [[package]]
 name = "looking-glass-device"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bevy_looking_glass",
 ]
@@ -7022,7 +7022,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vtuber-app"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bevy",
  "bevy_looking_glass",
@@ -7053,7 +7053,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-avatar"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "anyhow",
  "bevy",
@@ -7072,7 +7072,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-camera"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "nokhwa",
  "nokhwa-bindings-macos",
@@ -7084,14 +7084,14 @@ dependencies = [
 
 [[package]]
 name = "vtuber-core"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "vtuber-desktop"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bevy",
  "bevy_vrm1",
@@ -7104,7 +7104,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-inference"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "anyhow",
  "hex",
@@ -7121,7 +7121,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-ndi"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "grafton-ndi",
  "serde_json",
@@ -7131,7 +7131,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-platform"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.4",
@@ -7143,7 +7143,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-spout"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "serde_json",
  "spout2-rs",
@@ -7152,7 +7152,7 @@ dependencies = [
 
 [[package]]
 name = "vtuber-syphon"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "serde_json",
  "vtuber-core",
@@ -7161,14 +7161,14 @@ dependencies = [
 
 [[package]]
 name = "vtuber-syphon-native"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "vtuber-tracking"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "approx",
  "nalgebra",
@@ -8239,7 +8239,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "bevy",
  "bevy_vrm1",

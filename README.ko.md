@@ -19,7 +19,7 @@ RusTuberV는 웹캠으로 VRM 아바타를 움직이는 데스크톱 앱입니�
 
 아바타의 `.vrm` 파일과 웹캠을 준비하세요. 컴퓨터 내장 카메라도 사용할 수 있습니다.
 
-Windows에서는 ZIP 전체를 압축 해제한 뒤 폴더 안의 `RusTuberV.exe`를 더블 클릭하세요. 동봉된 파일은 함께 보관하세요.
+Windows에서는 `.msix` 파일을 열어 설치한 뒤 시작 메뉴에서 RusTuberV를 실행하세요. ZIP 버전은 전체 압축을 푼 뒤 폴더 안의 `RusTuberV.exe`를 여세요.
 
 Mac에서는 ZIP을 압축 해제하고 `RusTuberV.app`을 응용 프로그램 폴더로 옮겨 실행하세요. 처음 실행할 때 macOS에서 확인을 요청하면 시스템 설정 → 개인정보 보호 및 보안의 앱 실행 허용 항목을 선택하세요.
 
@@ -63,6 +63,8 @@ Looking Glass 출력에는 Looking Glass Bridge를 사용합니다. 기기 선�
 ## 라이선스
 
 프로젝트 코드는 [MIT License](LICENSE)로 공개되어 있습니다. 의존 라이브러리, 글꼴과 추론 모델의 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 확인하세요.
+
+[개인정보 처리방침](PRIVACY.md#한국어)
 
 아바타와 방송 소재는 각 권리자가 정한 이용 조건에 따라 사용하세요.
 

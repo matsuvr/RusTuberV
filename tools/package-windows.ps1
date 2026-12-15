@@ -1,24 +1,51 @@
 # Build and package the default-feature Windows x64 executable in one invocation.
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.2.3',
+    [string]$Version = '0.2.8',
     [string]$NdiSdk = 'C:\Program Files\NDI\NDI 6 SDK',
     [string]$MsysRoot = 'C:\msys64',
     [switch]$Installer,
-    [string]$MakeNsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$SigningCertificateThumbprint,
+    [string]$WindowsSdkBin,
+    [string]$TimestampUrl
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
-$package = Join-Path $root "release/win-RusTuberV-$Version-x64"
+$packageBase = Join-Path $root "release/win-RusTuberV-$Version-x64"
+$package = if ($Installer) { "$packageBase-msix" } else { $packageBase }
 $inputs = Join-Path $root 'release/inputs'
-$artifact = if ($Installer) { "$package-setup.exe" } else { "$package.zip" }
+$artifact = if ($Installer) { "$packageBase.msix" } else { "$packageBase.zip" }
 if (Test-Path -LiteralPath $package) { throw "Package already exists: $package" }
 if ((Test-Path -LiteralPath $artifact) -or (Test-Path -LiteralPath "$artifact.sha256")) {
     throw "Release artifact already exists: $artifact"
 }
 if ($Installer) {
-    $MakeNsis = (Get-Command -Name $MakeNsis -CommandType Application -ErrorAction Stop).Source
+    if ($SigningCertificateThumbprint) {
+        $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningCertificateThumbprint"
+        if (-not $certificate.HasPrivateKey) { throw 'The signing certificate has no private key' }
+    } elseif ($TimestampUrl) {
+        throw '-TimestampUrl requires -SigningCertificateThumbprint'
+    }
+    $packageVersion = [version]::Parse("$Version.0")
+    if ($packageVersion -eq [version]'0.0.0.0' -or
+        $packageVersion.Major -gt 65535 -or $packageVersion.Minor -gt 65535 -or $packageVersion.Build -gt 65535) {
+        throw "Invalid MSIX version: $packageVersion"
+    }
+    if (-not $WindowsSdkBin) {
+        $sdkVersions = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+        $sdk = Get-ChildItem -LiteralPath $sdkVersions -Directory -Filter '10.0.*' -ErrorAction SilentlyContinue |
+            Where-Object {
+                Test-Path -LiteralPath "$($_.FullName)/x64/makeappx.exe" -PathType Leaf
+            } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        if (-not $sdk) { throw 'Install the Windows SDK or specify -WindowsSdkBin' }
+        $WindowsSdkBin = Join-Path $sdk.FullName 'x64'
+    }
+    $makeAppx = (Get-Item -LiteralPath (Join-Path $WindowsSdkBin 'makeappx.exe')).FullName
+    if ($SigningCertificateThumbprint) {
+        $signTool = (Get-Item -LiteralPath (Join-Path $WindowsSdkBin 'signtool.exe')).FullName
+    }
 }
 
 # Capture provenance for the build we actually package, never a pre-existing exe.
@@ -105,6 +132,27 @@ if ($Installer) {
 }
 $readme | Set-Content -LiteralPath "$package/README.txt" -Encoding UTF8
 
+if ($Installer) {
+    [xml]$manifest = Get-Content -LiteralPath "$PSScriptRoot/windows-installer.appxmanifest" -Raw -Encoding UTF8
+    if ($SigningCertificateThumbprint) {
+        $manifest.Package.Identity.SetAttribute('Publisher', $certificate.Subject)
+    }
+    $manifest.Package.Identity.SetAttribute('Version', $packageVersion.ToString())
+    $manifest.Save("$package/AppxManifest.xml")
+
+    $logoDirectory = New-Item -ItemType Directory -Path "$package/assets/msix"
+    Add-Type -AssemblyName System.Drawing
+    $icon = [System.Drawing.Bitmap]::new((Join-Path $root 'assets/icons/rustuberv-app-icon-256.png'))
+    try {
+        foreach ($size in 44, 50, 150) {
+            $logo = [System.Drawing.Bitmap]::new($icon, $size, $size)
+            try {
+                $logo.Save((Join-Path $logoDirectory.FullName "Logo$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $logo.Dispose() }
+        }
+    } finally { $icon.Dispose() }
+}
+
 $executableHash = (Get-FileHash -LiteralPath "$package/RusTuberV.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
 $ndiVersion = (Get-Item -LiteralPath "$package/Processing.NDI.Lib.x64.dll").VersionInfo.FileVersion
 @"
@@ -128,18 +176,20 @@ $files | ForEach-Object {
     "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
 } | Set-Content -LiteralPath "$package/SHA256SUMS.txt" -Encoding ASCII
 if ($Installer) {
-    # List packaged files explicitly so uninstall leaves user-added files alone.
-    $remove = Join-Path $inputs "uninstall-$Version.nsh"
-    $commands = $files | ForEach-Object {
-        'Delete "$INSTDIR\{0}"' -f $_.FullName.Substring($package.Length + 1).Replace('$', '$$')
+    $pending = "$package-$([guid]::NewGuid()).pending.msix"
+    try {
+        & $makeAppx pack /d $package /p $pending /h SHA256 /no
+        if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed with exit code $LASTEXITCODE" }
+        if ($SigningCertificateThumbprint) {
+            $signArguments = @('sign', '/fd', 'SHA256', '/s', 'My', '/sha1', $certificate.Thumbprint)
+            if ($TimestampUrl) { $signArguments += @('/tr', $TimestampUrl, '/td', 'SHA256') }
+            & $signTool @signArguments $pending
+            if ($LASTEXITCODE -ne 0) { throw "SignTool failed with exit code $LASTEXITCODE" }
+        }
+        Move-Item -LiteralPath $pending -Destination $artifact
+    } finally {
+        if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending }
     }
-    $directories = Get-ChildItem -LiteralPath $package -Directory -Recurse | Sort-Object FullName -Descending
-    $commands += $directories | ForEach-Object {
-        'RMDir "$INSTDIR\{0}"' -f $_.FullName.Substring($package.Length + 1).Replace('$', '$$')
-    }
-    $commands | Set-Content -LiteralPath $remove -Encoding UTF8BOM
-    & $MakeNsis /V2 /WX "/DVERSION=$Version" "/DPACKAGE=$package" "/DOUTPUT=$artifact" "/DREMOVE_LIST=$remove" "$PSScriptRoot/windows-installer.nsi"
-    if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
 } else {
     Compress-Archive -LiteralPath $package -DestinationPath $artifact
 }

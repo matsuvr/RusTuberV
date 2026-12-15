@@ -19,7 +19,7 @@ Distribution ZIPs include the inference models, required runtimes, and user guid
 
 Prepare an avatar `.vrm` file and a webcam. A built-in camera works too.
 
-On Windows, extract the entire ZIP and double-click `RusTuberV.exe` inside the extracted folder. Keep all bundled files together.
+On Windows, open the `.msix` file to install RusTuberV, then launch it from the Start menu. For the ZIP edition, extract the entire archive and open `RusTuberV.exe` in the extracted folder.
 
 On Mac, extract the ZIP, move `RusTuberV.app` to Applications, and open it. If macOS requests approval on first launch, open System Settings → Privacy & Security → Open Anyway to allow the app.
 
@@ -63,6 +63,8 @@ The [build guide](tools/BUILDING.md) covers development setup and building from 
 ## License
 
 The project code is available under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the licenses of dependencies, fonts, and inference models.
+
+[Privacy Policy](PRIVACY.md#english)
 
 Use avatars and streaming assets according to their respective owners' terms.
 

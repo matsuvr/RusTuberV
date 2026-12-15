@@ -1,8 +1,8 @@
 # 配布の作成と確認
 
 配布は各OSのローカル環境で作成する。開発環境・推論モデルの準備は
-[README](../README.md)を参照。ビルド中からZIP作成終了まではソース、コンパイラ、
-SDKを変更しない。公開時にはコミット済みのソースを使い、ZIPとSHA-256を一組で扱う。
+[README](../README.md)を参照。ビルド中から梱包終了まではソース、コンパイラ、
+SDKを変更しない。公開時にはコミット済みのソースを使い、配布ファイルとSHA-256を一組で扱う。
 GitHub ReleasesとBOOTHで使う配布ZIPは、プラットフォーム名を先頭に付ける。
 Windowsは`win-RusTuberV-<version>-x64.zip`、Macは`mac-RusTuberV-<version>-arm64.zip`とし、
 対応するハッシュファイルはそれぞれのZIP名に`.sha256`を付ける。公開時もこの名前を維持する。
@@ -23,15 +23,40 @@ BUILD-INFO.txtにはビルド時のコミット、未コミット変更の有無
 ビルド完了時刻と同梱実行ファイルのSHA-256を記録する。
 同名の出力フォルダーがある場合は停止するため、既存配布物を上書きしない。
 
-GitHub Releases用のインストーラーを作る場合はNSIS 3を用意し、`-Installer` を指定する。
-NSISを標準の場所にインストールしていない場合は `-MakeNsis` で `makensis.exe` のパスを指定する。
+### MSIXインストーラー
+
+[Windows SDK](https://developer.microsoft.com/windows/downloads/windows-sdk/)をインストールする。
+別のSDKを使う場合は、`MakeAppx.exe` が入ったx64フォルダーを `-WindowsSdkBin` に指定する。
+
+Microsoft Storeへの提出には次のコマンドを使う。Storeが認定後に署名する。
 
 ```powershell
-.\tools\package-windows.ps1 -Version 0.2.7 -Installer
+.\tools\package-windows.ps1 -Version 0.2.8 -Installer
 ```
 
-`release/win-RusTuberV-0.2.7-x64-setup.exe` と対応する `.sha256` を公開する。
-インストーラーは現在のユーザー用にセットアップし、スタートメニューに「RusTuberV」を追加する。
+`release/win-RusTuberV-0.2.8-x64.msix` をPartner Centerにアップロードする。
+通常版はSpout2がOBSと名前付き共有メモリやミューテックスを共有するため、
+申請オプションで `runFullTrust` の用途を説明する。
+Store登録情報の各言語に説明とスクリーンショットを登録する。
+
+Store外で直接配布する場合は、配布先のWindowsが信頼するコード署名証明書を
+秘密鍵付きで `Cert:\CurrentUser\My` に用意し、`SignTool.exe` を含むSDKを使う。
+
+```powershell
+.\tools\package-windows.ps1 -Version 0.2.8 -Installer `
+    -SigningCertificateThumbprint '<コード署名証明書の拇印>' `
+    -TimestampUrl 'http://timestamp.digicert.com'
+```
+
+署名した `release/win-RusTuberV-0.2.8-x64.msix` と対応する `.msix.sha256` を公開する。
+Windows 10 バージョン1809以降またはWindows 11のx64版で、`.msix` を開いてインストールすると、
+スタートメニューに「RusTuberV」が追加される。
+リリース説明から[同梱ランタイムの利用条件](windows-runtime-terms.txt)を案内する。
+
+パッケージのPublisherには証明書のSubjectを設定する。既存のMSIXを更新できるよう、
+更新版は同じSubjectの証明書で署名し、バージョンを上げる。
+公開前は生成したMSIXの署名と、配布先と同じ信頼設定のWindowsでのインストール、
+スタートメニューからの起動、アンインストールを確認する。
 
 ## Apple Silicon Mac
 

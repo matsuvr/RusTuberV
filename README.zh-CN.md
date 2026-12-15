@@ -19,7 +19,7 @@ RusTuberV 是通过摄像头驱动 VRM 虚拟形象的桌面应用。它将脸�
 
 准备好虚拟形象的 `.vrm` 文件和摄像头。电脑内置摄像头也可以使用。
 
-在 Windows 上完整解压 ZIP，双击文件夹中的 `RusTuberV.exe`。请将所有附带文件放在一起。
+在 Windows 上打开 `.msix` 文件进行安装，然后从开始菜单启动 RusTuberV。如果使用 ZIP 版，请完整解压后打开文件夹中的 `RusTuberV.exe`。
 
 在 Mac 上解压 ZIP，将 `RusTuberV.app` 移到“应用程序”文件夹并打开。首次启动时，如果 macOS 要求确认，请在“系统设置”→“隐私与安全性”→“仍要打开”中允许启动。
 
@@ -63,6 +63,8 @@ Looking Glass 输出使用 Looking Glass Bridge。设备选择与输出操作请
 ## 许可证
 
 项目代码以 [MIT License](LICENSE) 发布。依赖库、字体和推理模型的许可证请参阅 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+[隐私政策](PRIVACY.md#简体中文)
 
 虚拟形象和直播素材请按各权利人规定的条件使用。
 
