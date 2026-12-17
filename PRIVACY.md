@@ -2,7 +2,7 @@
 
 [日本語](#日本語) · [English](#english) · [简体中文](#简体中文) · [한국어](#한국어)
 
-2026-12-15 · 松xR (matsuvr)
+2026-12-18 · 松xR (matsuvr)
 
 ## 日本語
 
@@ -35,6 +35,8 @@
 ### 問い合わせとライセンス
 
 [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) は公開されます。顔写真、個人情報、ファイルパスを含むログなどは投稿しないでください。投稿内容は問い合わせ対応に使います。変更時はこのページと更新日を改めます。
+Mac App Store 版のお問い合わせは <matsu.xr@gmail.com> へお送りください。
+
 
 本プロジェクトのコードは [MITライセンス](LICENSE) のもとで現状のまま無保証で提供します。適用法が認める範囲で、作者と著作権者は利用に伴う損害等について責任を負いません。[第三者の素材やライブラリ](THIRD_PARTY_NOTICES.md)には各提供元の条件が適用されます。
 
@@ -52,7 +54,7 @@ If you enable the camera preview, it may show you, bystanders and your surroundi
 
 Files rely on OS access controls and have no automatic expiry. Quit the app, review and back up files in the Windows or macOS locations listed above, then delete unwanted copies and settings. Delete diagnostic files at their output location.
 
-**Contact and license.** [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) are public. Omit faces, personal details and logs containing file paths. The developer uses posts to respond to inquiries and updates this page and its date when the policy changes.
+**Contact and license.** For Mac App Store support, email <matsu.xr@gmail.com>. [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) are public. Omit faces, personal details and logs containing file paths. The developer uses posts to respond to inquiries and updates this page and its date when the policy changes.
 
 Project code is provided as is without warranty under the [MIT License](LICENSE). To the extent permitted by applicable law, the authors and copyright holders disclaim liability for damages arising from use. [Third-party components](THIRD_PARTY_NOTICES.md) have their own terms.
 
@@ -66,7 +68,7 @@ Project code is provided as is without warranty under the [MIT License](LICENSE)
 
 **本地文件**　应用读取并复制所选 VRM 模型以供显示和复用，模型可能包含作者信息。应用还会保存语言、追踪设置、各模型的手臂调整值和表情快捷键。可选的性能导出功能会生成本地文件，开发版还可能记录关节和手部坐标。文件由操作系统的访问控制保护，无自动删除期限。退出应用后，可在上文列出的 Windows 或 macOS 路径查看、备份并删除不需要的副本和设置。请在输出位置删除诊断文件。
 
-**联系与许可**　[GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) 公开可见，请勿上传人脸照片、个人信息或含文件路径的日志。开发者使用帖子回复咨询，并在政策变更时更新本页和日期。项目代码按 [MIT 许可证](LICENSE) 原样提供，不作任何担保。在适用法律允许的范围内，作者和版权持有人不对使用造成的损失承担责任。[第三方组件](THIRD_PARTY_NOTICES.md)适用各自的条款。
+**联系与许可**　如需 Mac App Store 版的支持，请联系 <matsu.xr@gmail.com>。[GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) 公开可见，请勿上传人脸照片、个人信息或含文件路径的日志。开发者使用帖子回复咨询，并在政策变更时更新本页和日期。项目代码按 [MIT 许可证](LICENSE) 原样提供，不作任何担保。在适用法律允许的范围内，作者和版权持有人不对使用造成的损失承担责任。[第三方组件](THIRD_PARTY_NOTICES.md)适用各自的条款。
 
 ## 한국어
 
@@ -78,4 +80,4 @@ Project code is provided as is without warranty under the [MIT License](LICENSE)
 
 **로컬 파일**　앱은 선택한 VRM 모델을 읽고 표시 및 재사용을 위해 사본을 저장합니다. 모델에는 제작자 정보가 포함될 수 있습니다. 언어, 추적 설정, 모델별 팔 조정값과 표정 단축키도 저장합니다. 성능 내보내기를 켜면 기기에 파일이 남으며 개발용 빌드에서는 관절과 손 좌표도 기록할 수 있습니다. 파일은 운영체제의 접근 제어로 보호되며 자동 삭제 기한은 없습니다. 앱을 종료한 후 위에 표시한 Windows 또는 macOS 경로에서 파일을 확인하고 백업한 뒤 불필요한 사본과 설정을 삭제할 수 있습니다. 진단 파일은 출력 위치에서 삭제하세요.
 
-**문의와 라이선스**　[GitHub Issues](https://github.com/matsuvr/RusTuberV/issues)는 공개됩니다. 얼굴 사진, 개인정보, 파일 경로가 포함된 로그는 게시하지 마세요. 개발자는 문의에 답하기 위해 게시물을 사용하며 정책이 변경되면 이 페이지와 날짜를 갱신합니다. 프로젝트 코드는 [MIT 라이선스](LICENSE)에 따라 보증 없이 있는 그대로 제공됩니다. 관련 법률이 허용하는 범위에서 저자와 저작권자는 사용에 따른 손해에 책임을 지지 않습니다. [타사 구성 요소](THIRD_PARTY_NOTICES.md)에는 각 제공자의 조건이 적용됩니다.
+**문의와 라이선스**　Mac App Store 버전은 <matsu.xr@gmail.com> 로 문의해 주세요. [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues)는 공개됩니다. 얼굴 사진, 개인정보, 파일 경로가 포함된 로그는 게시하지 마세요. 개발자는 문의에 답하기 위해 게시물을 사용하며 정책이 변경되면 이 페이지와 날짜를 갱신합니다. 프로젝트 코드는 [MIT 라이선스](LICENSE)에 따라 보증 없이 있는 그대로 제공됩니다. 관련 법률이 허용하는 범위에서 저자와 저작권자는 사용에 따른 손해에 책임을 지지 않습니다. [타사 구성 요소](THIRD_PARTY_NOTICES.md)에는 각 제공자의 조건이 적용됩니다.
