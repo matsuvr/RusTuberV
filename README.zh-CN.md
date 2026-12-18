@@ -6,22 +6,20 @@ RusTuberV 是通过摄像头驱动 VRM 虚拟形象的桌面应用。它将脸�
 
 ![RusTuberV界面](manual/zh-CN/images/16-workspace.png)
 
-## 下载
+## 安装
 
-| 下载 | 运行环境 |
+| 应用商店 | 系统要求 |
 | --- | --- |
-| [Windows版](https://github.com/matsuvr/RusTuberV/releases/latest) | Windows x64 |
-| [Mac版](https://github.com/matsuvr/RusTuberV/releases/latest) | Apple Silicon、macOS 14及以上 |
+| Microsoft Store | Windows 10 版本 1809 及以上或 Windows 11（x64） |
+| Mac App Store | Apple 芯片，macOS 14 及以上 |
 
-发行 ZIP 包含推理模型、所需运行时和使用手册。
+RusTuberV 免费，已包含推理模型及所需的运行库。
 
 ## 开始使用
 
 准备好虚拟形象的 `.vrm` 文件和摄像头。电脑内置摄像头也可以使用。
 
-在 Windows 上打开 `.msix` 文件进行安装，然后从开始菜单启动 RusTuberV。如果使用 ZIP 版，请完整解压后打开文件夹中的 `RusTuberV.exe`。
-
-在 Mac 上解压 ZIP，将 `RusTuberV.app` 移到“应用程序”文件夹并打开。首次启动时，如果 macOS 要求确认，请在“系统设置”→“隐私与安全性”→“仍要打开”中允许启动。
+收到提示时，请允许访问摄像头以跟踪动作。如果使用 NDI 发送视频，还需允许访问本地网络。
 
 1. 点击“选择VRM…”，选择虚拟形象并确认使用条件。
 2. 在“输入摄像头”中选择摄像头。
@@ -55,6 +53,10 @@ RusTuberV 是通过摄像头驱动 VRM 虚拟形象的桌面应用。它将脸�
 [日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glass 输出使用 Looking Glass Bridge。设备选择与输出操作请参阅[输出到Looking Glass](manual/zh-CN/README.md#输出到looking-glass)。
+
+## 支持
+
+如需帮助或报告问题，请使用 [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues)。帖子会公开显示，请勿提交人脸照片、个人信息或文件路径。
 
 ## 源代码
 

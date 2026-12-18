@@ -1,59 +1,31 @@
-# 配布の作成と確認
+# ストアへの提出
 
-配布は各OSのローカル環境で作成する。開発環境・推論モデルの準備は
-[README](../README.md)を参照。ビルド中から梱包終了まではソース、コンパイラ、
-SDKを変更しない。公開時にはコミット済みのソースを使い、配布ファイルとSHA-256を一組で扱う。
+RusTuberV は Microsoft Store と Mac App Store で無料配布する。
+[ビルド環境と推論モデル](BUILDING.md)を用意し、各OSで同じソースから作成する。
+提出時にはコミット、アプリのバージョン、ビルド番号を記録する。
+プライバシーポリシーは [PRIVACY.md](https://github.com/matsuvr/RusTuberV/blob/main/PRIVACY.md) を使用する。
 
-## Windows x64
+## Microsoft Store
 
-[MSYS2 CLANG64環境](WINDOWS-LLVM.md)を準備する。
-
-```powershell
-.\tools\package-windows.ps1 -Version 0.2.3
-```
-
-この処理は指定NDI SDKとMSYS2 CLANG64で x86_64-pc-windows-gnullvm 向けの既定機能をビルドし、
-`target/llvm/x86_64-pc-windows-gnullvm/release`の実行ファイルを梱包する。
-LLVMの`libunwind.dll`とそのライセンス、MinGW-w64 CRTの通知も同梱する。
-MSYS2が標準パス以外にある場合は`-MsysRoot`を指定する。
-BUILD-INFO.txtにはビルド時のコミット、未コミット変更の有無、rustc、
-ビルド完了時刻と同梱実行ファイルのSHA-256を記録する。
-同名の出力フォルダーがある場合は停止するため、既存配布物を上書きしない。
-
-### MSIXインストーラー
-
-[Windows SDK](https://developer.microsoft.com/windows/downloads/windows-sdk/)をインストールする。
-別のSDKを使う場合は、`MakeAppx.exe` が入ったx64フォルダーを `-WindowsSdkBin` に指定する。
-
-Microsoft Storeへの提出には次のコマンドを使う。Storeが認定後に署名する。
+[MSYS2 CLANG64](WINDOWS-LLVM.md)、NDI Standard SDK、[Windows SDK](https://developer.microsoft.com/windows/downloads/windows-sdk/) をインストールする。
+リポジトリのルートから Cargo.toml のバージョンを指定する。
 
 ```powershell
-.\tools\package-windows.ps1 -Version 0.2.8 -Installer
+.\tools\package-windows.ps1 -Version 0.2.8
 ```
 
-`release/win-RusTuberV-0.2.8-x64.msix` をPartner Centerにアップロードする。
-通常版はSpout2がOBSと名前付き共有メモリやミューテックスを共有するため、
-申請オプションで `runFullTrust` の用途を説明する。
-Store登録情報の各言語に説明とスクリーンショットを登録する。
+MSYS2、NDI SDK、MakeAppx.exe の配置が標準と異なる場合は、それぞれ
+`-MsysRoot`、`-NdiSdk`、`-WindowsSdkBin` でディレクトリを指定する。
+[パッケージスクリプト](package-windows.ps1)は LLVM ビルドを実行し、
+[Store の ID と Publisher](windows-installer.appxmanifest) を維持した MSIX を作成する。
+[Microsoft Store の採番規則](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix)に合わせ、
+MSIX のメジャー番号はアプリのメジャー番号に 1 を足し、第 4 要素は 0 に固定する。
+アプリ `0.2.8` の場合、MSIX は `1.2.8.0` になる。更新時は Partner Center の前回の番号を上回ることを確認する。
 
-Store外で直接配布する場合は、配布先のWindowsが信頼するコード署名証明書を
-秘密鍵付きで `Cert:\CurrentUser\My` に用意し、`SignTool.exe` を含むSDKを使う。
-
-```powershell
-.\tools\package-windows.ps1 -Version 0.2.8 -Installer `
-    -SigningCertificateThumbprint '<コード署名証明書の拇印>' `
-    -TimestampUrl 'http://timestamp.digicert.com'
-```
-
-署名した `release/win-RusTuberV-0.2.8-x64.msix` と対応する `.msix.sha256` を公開する。
-Windows 10 バージョン1809以降またはWindows 11のx64版で、`.msix` を開いてインストールすると、
-スタートメニューに「RusTuberV」が追加される。
-リリース説明から[同梱ランタイムの利用条件](windows-runtime-terms.txt)を案内する。
-
-パッケージのPublisherには証明書のSubjectを設定する。既存のMSIXを更新できるよう、
-更新版は同じSubjectの証明書で署名し、バージョンを上げる。
-公開前は生成したMSIXの署名と、配布先と同じ信頼設定のWindowsでのインストール、
-スタートメニューからの起動、アンインストールを確認する。
+`release/win-RusTuberV-0.2.8-x64.msix` を Partner Center に登録する。
+署名は Store が行う。申請オプションには、Spout2 が OBS と名前付き共有メモリや
+ミューテックスを共有するために `runFullTrust` を使うことを記載する。
+価格を無料に設定し、各言語の説明とスクリーンショットを登録する。
 
 ## Mac App Store
 
@@ -89,22 +61,3 @@ open release/RusTuberV-1.0.0-3.xcarchive
 - NDI と、Windows の Spout2 または Mac の Syphon を開始し、受信アプリで映像と停止を確認する。
 - 同梱する NDI SDK の利用条件と [NDI の配布要件](https://docs.ndi.video/all/developing-with-ndi/sdk/software-distribution) を確認する。
   [Windows](windows-runtime-terms.txt) と [Mac](macos-runtime-terms.txt) のランタイム条項を配布時の使用許諾に反映する。
-
-## Windows 配布ZIPに対応した短い確認記録
-
-開発用実行ファイルではなく、配布ZIPを別フォルダーに展開したものを使う。
-公開後に確認する場合は公開アセットを取得し直してSHA-256を照合する。
-同じZIPについて以下を記録し、未実施の欄は未確認とする。長時間のカメラ待機は不要。
-
-- リリースURL、ZIP名、ZIPのSHA-256、BUILD-INFO.txt、確認日。
-- OSバージョン、CPU/GPU、カメラ、使用VRMの形式・モデル、OBS/DistroAVの版。
-- 起動 → VRM読込 → カメラ追従 → OBSでNDI受信 → NDI停止 → 通常終了の結果。
-- Windowsの起動エラー確認は別のテスト用設定で行う。壊れたTOML・非対応スキーマで
-  原因とパスを表示し、終了後もファイル内容が保持されることを確認する。
-- 実施していないOS、VRM、カメラ、OBS、Looking Glassなどの範囲。
-
-v0.1.0の過去の実行確認範囲は[公開リリース説明](https://github.com/matsuvr/RusTuberV/releases/tag/v0.1.0)
-を参照。ZIPのハッシュ一致・内容確認や空フレーム推論を、実カメラ追従やOBS受信の成功とは扱わない。
-
-2026-10-14のZIP照合・Windows起動・起動エラー通知の確認結果は
-[検証記録](RELEASE-VALIDATION-2026-10-14.md)を参照。

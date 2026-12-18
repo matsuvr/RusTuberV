@@ -38,12 +38,6 @@ pub fn run(args: &[String]) -> TaskResult {
         )?)),
         "validate-render" => crate::ndi_output_render::run(args),
         "probe-environment" => completed(probe_environment()),
-        "zip" => completed(zip_package(
-            args.first().map(Path::new).ok_or_else(|| {
-                "usage: cargo xtask ndi zip <package-dir> [output.zip]".to_string()
-            })?,
-            args.get(1).map(PathBuf::from),
-        )),
         "help" | "--help" | "-h" => {
             print_help();
             Ok(TaskOutcome::Help)
@@ -174,9 +168,6 @@ fn stage_package(options: PackageOptions) -> Result<(), String> {
 
     verify_package(&options.output)?;
     println!("NDI package verified: {}", options.output.display());
-    if let Some(zip) = options.zip {
-        zip_package(&options.output, Some(zip))?;
-    }
     Ok(())
 }
 
@@ -520,7 +511,6 @@ struct PackageOptions {
     sdk_package_sha256: String,
     package_archive_available: bool,
     runtime_licenses: PathBuf,
-    zip: Option<PathBuf>,
     model_manifest: PathBuf,
     model_task: PathBuf,
     model_license: PathBuf,
@@ -538,7 +528,6 @@ impl PackageOptions {
         let mut sdk_package_sha256 = None;
         let mut package_archive_available = true;
         let mut runtime_licenses = None;
-        let mut zip = None;
         let mut force = false;
         let mut index = 0;
         while let Some(argument) = args.get(index).map(String::as_str) {
@@ -557,7 +546,6 @@ impl PackageOptions {
                 "--runtime-licenses" => {
                     runtime_licenses = Some(next_path(args, &mut index, argument)?);
                 }
-                "--zip" => zip = Some(next_path(args, &mut index, argument)?),
                 "--force" => force = true,
                 "--help" | "-h" => {
                     print_package_help();
@@ -604,7 +592,6 @@ impl PackageOptions {
             sdk_package_sha256,
             package_archive_available,
             runtime_licenses,
-            zip,
             model_manifest: workspace_root.join(MODEL_MANIFEST_FILE),
             model_task: workspace_root.join(model_task_file()),
             model_license: workspace_root.join(MODEL_LICENSE_FILE),
@@ -630,49 +617,11 @@ fn next_path(args: &[String], index: &mut usize, option: &str) -> Result<PathBuf
     next_value(args, index, option).map(PathBuf::from)
 }
 
-fn zip_package(package_dir: &Path, zip_path: Option<PathBuf>) -> Result<(), String> {
-    verify_package(package_dir)?;
-    let zip_path = zip_path.unwrap_or_else(|| {
-        package_dir
-            .parent()
-            .unwrap_or(package_dir)
-            .join("win-RusTuberV-ndi-x64.zip")
-    });
-    if zip_path.exists() {
-        fs::remove_file(&zip_path)
-            .map_err(|error| format!("cannot replace {}: {error}", zip_path.display()))?;
-    }
-    let status = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Compress-Archive -Path {} -DestinationPath {} -Force",
-                powershell_literal(&package_dir.join("*")),
-                powershell_literal(&zip_path)
-            ),
-        ])
-        .status()
-        .map_err(|error| format!("failed to launch PowerShell zip: {error}"))?;
-    if !status.success() {
-        return Err(format!(
-            "PowerShell Compress-Archive failed with status {status}"
-        ));
-    }
-    println!("NDI release ZIP: {}", zip_path.display());
-    Ok(())
-}
-
-fn powershell_literal(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', "''"))
-}
-
 fn print_help() {
     println!("ndi - local NDI package and verification commands");
     println!();
     print_package_help();
     println!("  cargo xtask ndi verify-package <package-dir>");
-    println!("  cargo xtask ndi zip <package-dir> [output.zip]");
     println!("  cargo xtask ndi verify-roundtrip <capture-manifest>");
     println!("  cargo xtask ndi validate-render [--evidence <file>]");
     println!("  cargo xtask ndi probe-environment");
@@ -741,7 +690,7 @@ fn print_package_help() {
     println!("    --sdk-version <version> \\");
     println!("    [--sdk-package-sha256 <sha256> | --sdk-package-unavailable] \\");
     println!("    [--executable <RusTuberV.exe>] [--runtime-licenses <txt>] \\");
-    println!("    [--zip <output.zip>] [--force]");
+    println!("    [--force]");
 }
 
 #[cfg(test)]

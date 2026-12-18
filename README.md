@@ -6,22 +6,20 @@ WebカメラでVRMアバターを動かすデスクトップアプリです。�
 
 ![RusTuberVの画面](manual/ja/images/16-workspace.png)
 
-## ダウンロード
+## インストール
 
-| ダウンロード | 対応環境 |
+| ストア | 対応環境 |
 | --- | --- |
-| [Windows版](https://github.com/matsuvr/RusTuberV/releases/latest) | Windows x64 |
-| [Mac版](https://github.com/matsuvr/RusTuberV/releases/latest) | Apple Silicon、macOS 14以降 |
+| Microsoft Store | Windows 10 バージョン1809以降、Windows 11（x64） |
+| Mac App Store | Apple Silicon、macOS 14以降 |
 
-配布ZIPには推論モデル、必要なランタイム、利用マニュアルを同梱しています。
+RusTuberVは無料です。推論モデルと必要なランタイムはアプリに含まれています。
 
 ## はじめる
 
 使いたいアバターの`.vrm`ファイルとWebカメラを用意します。パソコン内蔵のカメラも使えます。
 
-Windowsでは `.msix` を開いてインストールし、スタートメニューから「RusTuberV」を起動します。ZIP版は「すべて展開」して、フォルダー内の `RusTuberV.exe` を開きます。
-
-MacではZIPを展開し、`RusTuberV.app`をアプリケーションフォルダーへ移動して起動します。初回起動時にmacOSの確認が表示された場合は、「システム設定」→「プライバシーとセキュリティ」→「このまま開く」から起動を許可してください。
+カメラの使用を求められたら、トラッキングに使うために許可します。NDIで映像を送信する場合は、ローカルネットワークへのアクセスも許可してください。
 
 1. 「VRMを読み込む…」からアバターを選び、モデルの利用条件を確認します。
 2. 「入力カメラ」で使用するカメラを選びます。
@@ -51,6 +49,10 @@ MacではZIPを展開し、`RusTuberV.app`をアプリケーションフォル�
 | Syphon | 同じMacのSyphon対応アプリ | 「Syphon 送信を開始」を押し、受信アプリで`RusTuberV`を選択。[Syphonの手順](manual/ja/README.md#syphonで送るmac) |
 | Spout2 | 同じWindows PCのOBS | OBS Spout2 pluginを導入し、Spout2 CaptureのComposite ModeをPremultiplied Alphaに設定。[Spout2の手順](manual/SPOUT2.md) |
 | NDI | Windows・Macの同じPC、または同じネットワーク上のOBS | DistroAVと対応するNDI Runtimeを導入。[NDIの手順](manual/ja/README.md#ndiで送るwindowsmac) |
+
+## サポート
+
+使い方の質問や不具合は [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) で受け付けています。投稿は公開されるため、顔写真や個人情報、ファイルパスは含めないでください。
 
 ## マニュアル
 

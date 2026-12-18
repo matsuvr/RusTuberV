@@ -6,22 +6,20 @@ RusTuberV is a desktop app that animates a VRM avatar using your webcam. It foll
 
 ![RusTuberV workspace](manual/en/images/16-workspace.png)
 
-## Download
+## Installation
 
-| Download | Platform |
+| Store | Requirements |
 | --- | --- |
-| [Windows](https://github.com/matsuvr/RusTuberV/releases/latest) | Windows x64 |
-| [Mac](https://github.com/matsuvr/RusTuberV/releases/latest) | Apple Silicon, macOS 14 or later |
+| Microsoft Store | Windows 10 version 1809 or later, or Windows 11 (x64) |
+| Mac App Store | Apple silicon, macOS 14 or later |
 
-Distribution ZIPs include the inference models, required runtimes, and user guides.
+RusTuberV is free and includes the inference models and required runtimes.
 
 ## Get started
 
 Prepare an avatar `.vrm` file and a webcam. A built-in camera works too.
 
-On Windows, open the `.msix` file to install RusTuberV, then launch it from the Start menu. For the ZIP edition, extract the entire archive and open `RusTuberV.exe` in the extracted folder.
-
-On Mac, extract the ZIP, move `RusTuberV.app` to Applications, and open it. If macOS requests approval on first launch, open System Settings → Privacy & Security → Open Anyway to allow the app.
+Allow camera access for tracking when prompted. If you use NDI, allow local network access to send avatar video.
 
 1. Click **Choose VRM…**, select your avatar, and review its usage terms.
 2. Select your webcam under **Input camera**.
@@ -55,6 +53,10 @@ Open **NDI & Spout2 output** and use the start and stop buttons for each transpo
 [日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glass output uses Looking Glass Bridge. See [Show the avatar on Looking Glass](manual/en/README.md#show-the-avatar-on-looking-glass) for device selection and output controls.
+
+## Support
+
+For help or bug reports, use [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues). Posts are public. Omit faces, personal information and file paths.
 
 ## Source code
 

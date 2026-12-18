@@ -70,26 +70,19 @@ NDI SDKを標準の場所、MSYS2を`C:\msys64`にインストールした場合
 
 ```powershell
 $env:NDI_SDK_DIR = "C:\Program Files\NDI\NDI 6 SDK"
-.\tools\cargo-windows.ps1 build --release --locked --package vtuber-desktop -j 1
-.\tools\cargo-windows.ps1 run --release --locked --package vtuber-desktop -j 1
+.\tools\cargo-windows.ps1 build --quiet --release --locked --package vtuber-desktop -j 1
+.\tools\cargo-windows.ps1 run --quiet --release --locked --package vtuber-desktop -j 1
 ```
 
 ビルドスクリプトは、SDKのインポートライブラリに対応するNDIランタイムDLLを実行ファイルの隣へコピーします。DLLをSDK外に置く場合は、ビルド前に`NDI_RUNTIME_DLL`へそのファイルのパスを指定します。
 
-配布ZIPは、次のコマンドでLLVMビルドから梱包まで続けて作成します。
-LLVMの`libunwind.dll`とライセンスも同梱します。
-
-```powershell
-.\tools\package-windows.ps1 -Version 0.2.3
-```
-
-`release/`に`win-RusTuberV-0.2.3-x64.zip`と同名の`.zip.sha256`ファイルが生成されます。パッケージにはライセンス文書、設定、利用マニュアルも含まれます。Windowsインストーラーの作成と署名は[MSIXインストーラーの配布手順](RELEASING.md#msixインストーラー)を参照してください。
+Microsoft Store向けMSIXは[配布手順](RELEASING.md#microsoft-store)に沿って作成します。
 
 ### 基本構成でのビルド
 
 ```powershell
-.\tools\cargo-windows.ps1 build --release --locked --package vtuber-desktop --no-default-features -j 1
-.\tools\cargo-windows.ps1 run --release --locked --package vtuber-desktop --no-default-features -j 1
+.\tools\cargo-windows.ps1 build --quiet --release --locked --package vtuber-desktop --no-default-features -j 1
+.\tools\cargo-windows.ps1 run --quiet --release --locked --package vtuber-desktop --no-default-features -j 1
 ```
 
 この構成では、推論モデルとMediaPipeネイティブライブラリを用意します。
@@ -125,7 +118,7 @@ NDIなしでビルドする場合は `cargo build` に `--no-default-features` �
 開発用の単体バイナリでは、起動時にVRMファイルを指定できます。
 
 ```powershell
-.\target\release\RusTuberV.exe --model "C:\Avatars\avatar.vrm"
+.\target\llvm\x86_64-pc-windows-gnullvm\release\RusTuberV.exe --model "C:\Avatars\avatar.vrm"
 ```
 
 ```sh
@@ -147,7 +140,7 @@ NDIなしでビルドする場合は `cargo build` に `--no-default-features` �
 | `crates/vtuber-avatar` | VRM描画、表情、骨格と関節の制御 |
 | `crates/vtuber-ndi` | NDI送信のネイティブ境界 |
 | `crates/vtuber-platform` | OS固有の機能 |
-| `tools/xtask` | 開発用コマンドと配布パッケージ作成 |
+| `tools/xtask` | 開発用コマンドと動作確認 |
 | `manual/ja` | 日本語の利用マニュアル |
 
 アプリケーションのRustコードは`#![forbid(unsafe_code)]`を使用し、必要なネイティブ処理はバインディング境界に隔離しています。開発時の制約は[AGENTS.md](../AGENTS.md)を参照してください。

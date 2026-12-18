@@ -6,22 +6,20 @@ RusTuberV는 웹캠으로 VRM 아바타를 움직이는 데스크톱 앱입니�
 
 ![RusTuberV 화면](manual/ko/images/16-workspace.png)
 
-## 다운로드
+## 설치
 
-| 다운로드 | 실행 환경 |
+| 스토어 | 시스템 요구 사항 |
 | --- | --- |
-| [Windows 버전](https://github.com/matsuvr/RusTuberV/releases/latest) | Windows x64 |
-| [Mac 버전](https://github.com/matsuvr/RusTuberV/releases/latest) | Apple Silicon, macOS 14 이상 |
+| Microsoft Store | Windows 10 버전 1809 이상 또는 Windows 11(x64) |
+| Mac App Store | Apple Silicon, macOS 14 이상 |
 
-배포 ZIP에는 추론 모델, 필요한 런타임과 사용 설명서가 포함되어 있습니다.
+RusTuberV는 무료 앱이며 추론 모델과 필요한 런타임이 포함되어 있습니다.
 
 ## 시작하기
 
 아바타의 `.vrm` 파일과 웹캠을 준비하세요. 컴퓨터 내장 카메라도 사용할 수 있습니다.
 
-Windows에서는 `.msix` 파일을 열어 설치한 뒤 시작 메뉴에서 RusTuberV를 실행하세요. ZIP 버전은 전체 압축을 푼 뒤 폴더 안의 `RusTuberV.exe`를 여세요.
-
-Mac에서는 ZIP을 압축 해제하고 `RusTuberV.app`을 응용 프로그램 폴더로 옮겨 실행하세요. 처음 실행할 때 macOS에서 확인을 요청하면 시스템 설정 → 개인정보 보호 및 보안의 앱 실행 허용 항목을 선택하세요.
+카메라 접근을 요청하면 트래킹에 사용할 수 있도록 허용하세요. NDI로 영상을 보낼 때는 로컬 네트워크 접근도 허용하세요.
 
 1. **VRM 불러오기…**를 눌러 아바타를 선택하고 이용 조건을 확인합니다.
 2. **입력 카메라**에서 사용할 웹캠을 선택합니다.
@@ -55,6 +53,10 @@ Mac에서는 ZIP을 압축 해제하고 `RusTuberV.app`을 응용 프로그램 �
 [日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glass 출력에는 Looking Glass Bridge를 사용합니다. 기기 선택과 출력 방법은 [Looking Glass에 표시](manual/ko/README.md#looking-glass에-표시)를 참조하세요.
+
+## 지원
+
+질문이나 오류는 [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues)에 남겨 주세요. 게시물은 공개되므로 얼굴 사진, 개인정보, 파일 경로는 올리지 마세요.
 
 ## 소스 코드
 
