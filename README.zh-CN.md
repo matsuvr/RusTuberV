@@ -1,6 +1,6 @@
 # RusTuberV
 
-[日本語](README.md) · [English](README.en.md) · **简体中文** · [한국어](README.ko.md)
+[日本語](README.md) · [English](README.en.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [한국어](README.ko.md)
 
 RusTuberV 是通过摄像头驱动 VRM 虚拟形象的桌面应用。它将脸部和手部动作反映到虚拟形象上，通过 NDI® 或 Spout2 向 OBS 发送视频，并支持 Looking Glass 显示设备。
 
@@ -37,7 +37,7 @@ RusTuberV 免费，已包含推理模型及所需的运行库。
 - 通过 NDI 发送透明背景虚拟形象视频
 - [通过 Spout2 向同一台 Windows 电脑上的 OBS 发送透明背景视频](manual/SPOUT2.md#简体中文)
 - 通过 Looking Glass Bridge 检测设备并输出
-- 日语、英语、简体中文和韩语界面
+- 日语、英语、简体中文、繁体中文和韩语界面
 
 ## 在OBS中显示
 
@@ -50,7 +50,7 @@ RusTuberV 免费，已包含推理模型及所需的运行库。
 
 ## 使用手册
 
-[日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [한국어](manual/ko/README.md)
+[日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [繁體中文](manual/zh-TW/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glass 输出使用 Looking Glass Bridge。设备选择与输出操作请参阅[输出到Looking Glass](manual/zh-CN/README.md#输出到looking-glass)。
 

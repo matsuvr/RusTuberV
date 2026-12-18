@@ -489,7 +489,8 @@ fn navigation(v: &mut View, pane: Pane, state: &UiState, lang: UiLanguage, sideb
     for (language, label) in [
         (UiLanguage::Ja, "日本語"),
         (UiLanguage::En, "ENGLISH"),
-        (UiLanguage::Zh, "中文"),
+        (UiLanguage::Zh, "简体中文"),
+        (UiLanguage::ZhHant, "繁體中文"),
         (UiLanguage::Ko, "한국어"),
     ] {
         v.action(
@@ -1631,22 +1632,12 @@ fn review_modal(
 
 fn avatar_label(state: AvatarLifecycleState, lang: UiLanguage) -> &'static str {
     match state {
-        AvatarLifecycleState::None => {
-            lang.pick("未読み込み", "Not loaded", "未加载", "불러오지 않음")
-        }
-        AvatarLifecycleState::Loading => {
-            lang.pick("読み込み中…", "Loading…", "正在加载…", "불러오는 중…")
-        }
-        AvatarLifecycleState::Binding => {
-            lang.pick("準備中…", "Preparing…", "正在准备…", "준비 중…")
-        }
-        AvatarLifecycleState::Ready => lang.pick("準備完了", "Ready", "就绪", "준비 완료"),
-        AvatarLifecycleState::Unloading => {
-            lang.pick("解除中…", "Unloading…", "正在卸载…", "해제 중…")
-        }
-        AvatarLifecycleState::Failed => {
-            lang.pick("読み込み失敗", "Load failed", "加载失败", "불러오기 실패")
-        }
+        AvatarLifecycleState::None => t(lang, "Not loaded"),
+        AvatarLifecycleState::Loading => t(lang, "Loading…"),
+        AvatarLifecycleState::Binding => t(lang, "Preparing…"),
+        AvatarLifecycleState::Ready => t(lang, "Ready"),
+        AvatarLifecycleState::Unloading => t(lang, "Unloading…"),
+        AvatarLifecycleState::Failed => t(lang, "Load failed"),
     }
 }
 

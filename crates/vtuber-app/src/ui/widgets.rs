@@ -963,12 +963,52 @@ mod tests {
         );
     }
     #[test]
+    fn chinese_buttons_select_distinct_scripts_in_both_layouts() {
+        for width in [480., 1280.] {
+            for (language, import) in [
+                (UiLanguage::Zh, "选择VRM…"),
+                (UiLanguage::ZhHant, "選擇 VRM…"),
+            ] {
+                let view = studio::view(
+                    &UiViewModel::default(),
+                    &UiState::default(),
+                    language,
+                    width,
+                    600.,
+                    false,
+                    &DiagnosticsSnapshot::default(),
+                    None,
+                );
+                for (label, target) in [
+                    ("简体中文", UiLanguage::Zh),
+                    ("繁體中文", UiLanguage::ZhHant),
+                ] {
+                    assert!(view.specs.iter().any(|spec| {
+                        spec.label == label
+                            && spec.kind
+                                == Kind::Button(
+                                    UiCommand::Action(UiAction::SetLanguage(target)),
+                                    true,
+                                )
+                    }));
+                }
+                assert!(
+                    view.specs
+                        .iter()
+                        .any(|spec| spec.key == "import" && spec.label == import)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn all_seven_panes_render_in_every_language_without_implicit_camera_roots() {
         for language in [
             UiLanguage::Ja,
             UiLanguage::En,
             UiLanguage::Ko,
             UiLanguage::Zh,
+            UiLanguage::ZhHant,
         ] {
             for pane in [
                 Pane::VrmCamera,

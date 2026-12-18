@@ -24,7 +24,7 @@ impl UiFonts {
         let order = match language {
             UiLanguage::Ja | UiLanguage::En => [jp, kr, zh],
             UiLanguage::Ko => [kr, jp, zh],
-            UiLanguage::Zh => [zh, jp, kr],
+            UiLanguage::Zh | UiLanguage::ZhHant => [zh, jp, kr],
         };
         TextFont {
             font: FontSource::List(

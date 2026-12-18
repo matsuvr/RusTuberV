@@ -1,6 +1,6 @@
 # RusTuberV User Guide
 
-[日本語](../ja/README.md) · **English** · [简体中文](../zh-CN/README.md) · [한국어](../ko/README.md)
+[日本語](../ja/README.md) · **English** · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [한국어](../ko/README.md)
 
 Animate a VRM avatar with your webcam and send it to OBS through NDI, Spout2, or Syphon. This guide covers face and hand tracking, expressions, and framing.
 

@@ -1,6 +1,6 @@
 # RusTuberV 사용 설명서
 
-[日本語](../ja/README.md) · [English](../en/README.md) · [简体中文](../zh-CN/README.md) · **한국어**
+[日本語](../ja/README.md) · [English](../en/README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · **한국어**
 
 웹캠으로 VRM 아바타를 움직이고 NDI와 Spout2로 OBS에 영상을 보냅니다. 이 설명서에서는 얼굴·손 추적, 표정과 구도 조정을 다룹니다.
 

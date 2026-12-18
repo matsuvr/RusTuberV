@@ -1,6 +1,6 @@
 # RusTuberV
 
-[日本語](README.md) · **English** · [简体中文](README.zh-CN.md) · [한국어](README.ko.md)
+[日本語](README.md) · **English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [한국어](README.ko.md)
 
 RusTuberV is a desktop app that animates a VRM avatar using your webcam. It follows your face and hand movements, sends avatar video to OBS through NDI® or Spout2, and supports Looking Glass displays.
 
@@ -37,7 +37,7 @@ The [English user guide](manual/en/README.md) covers framing, expressions, and s
 - Transparent avatar video over NDI
 - [Transparent Spout2 output to OBS on the same Windows PC](manual/SPOUT2.md#english)
 - Looking Glass device discovery and output through Looking Glass Bridge
-- Japanese, English, Simplified Chinese, and Korean UI
+- Japanese, English, Simplified Chinese, Traditional Chinese, and Korean UI
 
 ## Show your avatar in OBS
 
@@ -50,7 +50,7 @@ Open **NDI & Spout2 output** and use the start and stop buttons for each transpo
 
 ## User guides
 
-[日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [한국어](manual/ko/README.md)
+[日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [繁體中文](manual/zh-TW/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glass output uses Looking Glass Bridge. See [Show the avatar on Looking Glass](manual/en/README.md#show-the-avatar-on-looking-glass) for device selection and output controls.
 

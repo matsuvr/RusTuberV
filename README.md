@@ -1,6 +1,6 @@
 # RusTuberV
 
-**日本語** · [English](README.en.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md)
+**日本語** · [English](README.en.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [한국어](README.ko.md)
 
 WebカメラでVRMアバターを動かすデスクトップアプリです。顔や手の動きをアバターに反映し、NDI®やSpout2でOBSへ映像を送れます。Looking Glassへの表示にも対応しています。
 
@@ -38,7 +38,7 @@ RusTuberVは無料です。推論モデルと必要なランタイムはアプ�
 - [Spout2による同じWindows PCのOBSへの背景透過出力](manual/SPOUT2.md)
 - Syphonによる同じMacの配信アプリへの背景透過出力
 - Looking Glass Bridgeによる機器検出と出力
-- 日本語、英語、中国語、韓国語のUI
+- 日本語、英語、中国語（簡体字・繁体字）、韓国語のUI
 
 ## OBSへ映す
 
@@ -56,7 +56,7 @@ RusTuberVは無料です。推論モデルと必要なランタイムはアプ�
 
 ## マニュアル
 
-[日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [한국어](manual/ko/README.md)
+[日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [繁體中文](manual/zh-TW/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glassへの出力にはLooking Glass Bridgeを使用します。機器の選択と出力方法は[Looking Glassに映す](manual/ja/README.md#looking-glassに映す)を参照してください。
 

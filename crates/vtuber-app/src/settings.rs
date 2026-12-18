@@ -32,19 +32,30 @@ pub enum UiLanguage {
     /// 简体中文。
     #[serde(rename = "zh-Hans", alias = "zh")]
     Zh,
+    /// 繁體中文。
+    #[serde(rename = "zh-Hant")]
+    ZhHant,
     /// 한국어.
     Ko,
 }
 
 impl UiLanguage {
-    /// Select a translation. Every call supplies all four languages; no
+    /// Select a translation. Every call supplies all supported languages; no
     /// runtime translation lookup, missing-key fallback, or network is used.
     #[must_use]
-    pub const fn pick<'a>(self, ja: &'a str, en: &'a str, zh: &'a str, ko: &'a str) -> &'a str {
+    pub const fn pick<'a>(
+        self,
+        ja: &'a str,
+        en: &'a str,
+        zh: &'a str,
+        zh_hant: &'a str,
+        ko: &'a str,
+    ) -> &'a str {
         match self {
             Self::Ja => ja,
             Self::En => en,
             Self::Zh => zh,
+            Self::ZhHant => zh_hant,
             Self::Ko => ko,
         }
     }
@@ -755,6 +766,7 @@ mod tests {
             UiLanguage::Ja,
             UiLanguage::En,
             UiLanguage::Zh,
+            UiLanguage::ZhHant,
             UiLanguage::Ko,
         ] {
             save_language(&path, language).expect("language save");
@@ -773,15 +785,32 @@ mod tests {
     }
 
     #[test]
-    fn four_language_selection_is_exhaustive() {
+    fn chinese_settings_preserve_script_and_legacy_code() {
+        for (code, expected) in [
+            ("zh", UiLanguage::Zh),
+            ("zh-Hans", UiLanguage::Zh),
+            ("zh-Hant", UiLanguage::ZhHant),
+        ] {
+            let document: SettingsDocument =
+                toml::from_str(&format!("schema_version = 1\nlanguage = '{code}'")).unwrap();
+            assert_eq!(document.language, expected);
+            let saved = toml::to_string(&document).unwrap();
+            let canonical = if code == "zh" { "zh-Hans" } else { code };
+            assert!(saved.contains(&format!("language = \"{canonical}\"")));
+        }
+    }
+
+    #[test]
+    fn language_selection_is_exhaustive() {
         for (language, expected) in [
             (UiLanguage::Ja, "日本語"),
             (UiLanguage::En, "English"),
-            (UiLanguage::Zh, "中文"),
+            (UiLanguage::Zh, "简体中文"),
+            (UiLanguage::ZhHant, "繁體中文"),
             (UiLanguage::Ko, "한국어"),
         ] {
             assert_eq!(
-                language.pick("日本語", "English", "中文", "한국어"),
+                language.pick("日本語", "English", "简体中文", "繁體中文", "한국어"),
                 expected
             );
         }

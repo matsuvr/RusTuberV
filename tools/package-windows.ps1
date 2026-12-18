@@ -1,7 +1,7 @@
 # Build the x64 MSIX for Microsoft Store submission.
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.2.8',
+    [string]$Version = '1.0.1',
     [string]$NdiSdk = 'C:\Program Files\NDI\NDI 6 SDK',
     [string]$MsysRoot = 'C:\msys64',
     [string]$WindowsSdkBin

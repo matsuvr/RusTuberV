@@ -2,7 +2,7 @@
 
 Spout2は、同じWindows PCで動いているOBSなどへ、背景が透明なアバター映像を送ります。プレビューで調整した大きさ・位置・向きが出力にも反映されます。NDIとそれぞれ開始・停止でき、同時に使えます。Macでの映像送信は[NDIの手順](ja/README.md#ndiで送るwindowsmac)を参照してください。
 
-[English](#english) · [简体中文](#简体中文) · [한국어](#한국어)
+[English](#english) · [简体中文](#简体中文) · [繁體中文](#繁體中文) · [한국어](#한국어)
 
 ## 準備
 
@@ -72,6 +72,26 @@ Spout2向同一台Windows电脑上的OBS发送透明背景虚拟形象视频。�
 结束时，先在OBS中停止直播或录制，再在RusTuberV中点击“停止Spout2发送”。关闭虚拟形象也会停止发送。发送期间更换模型或电脑从睡眠恢复后，虚拟形象准备就绪时会恢复发送。出现发送错误时，请确认提示后重新开始。
 
 接收时请检查插件版本、GPU、发送源和Composite Mode。启动多个RusTuberV时，发送源名称可能带编号，请在OBS中选择所需的实例。
+
+## 繁體中文
+
+Spout2 可將透明背景的虛擬角色影像傳送至同一台 Windows 電腦上的 OBS。預覽中的構圖調整也會套用到輸出影像。NDI 與 Spout2 可以分別啟動、停止，也可以同時使用。Mac 使用者請參閱 [NDI 操作說明](zh-TW/README.md#透過-ndi-傳送windowsmac)。
+
+### 事前準備
+
+關閉 OBS，安裝[與 OBS 版本相符的 Spout2 外掛程式](https://github.com/Off-World-Live/obs-spout2-plugin/releases)，再重新開啟 OBS。Windows 版 RusTuberV 已內建 Spout2 傳送功能。兩個程式須使用同一張顯示卡。若電腦有多張顯示卡，可在 Windows 的「設定」→「系統」→「顯示器」→「圖形」中為兩個程式指定相同的 GPU。
+
+### 傳送影像
+
+1. 在 RusTuberV 中載入虛擬角色，開啟「影像輸出」。
+2. 按一下「Spout2 開始傳送」，確認狀態顯示「傳送中」。
+3. 在 OBS 新增「Spout2 Capture」，選擇來源 `RusTuberV`。
+4. 將「Composite Mode」設為「Premultiplied Alpha」，即可接收 1920×1080 的透明背景影像。
+5. 在 OBS 的來源清單中，將虛擬角色移到背景上方，再設定麥克風。
+
+結束時先在 OBS 停止直播或錄影，再按一下「Spout2 停止傳送」。移除虛擬角色也會停止傳送。若在傳送期間更換模型，或電腦從睡眠中喚醒，虛擬角色就緒後會恢復傳送。若傳送失敗，請查看錯誤訊息後重新啟動傳送。
+
+若無法接收影像，請檢查外掛程式版本、GPU、來源和 Composite Mode。若同時開啟多個 RusTuberV，來源名稱可能附有編號，請在 OBS 中選擇對應的來源。
 
 ## 한국어
 

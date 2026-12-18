@@ -1,5 +1,6 @@
 //! Async file dialog handling for VRM import.
 
+use super::i18n::t;
 use crate::actions::{ActionQueue, UiAction};
 use crate::settings::UiLanguage;
 use bevy::prelude::*;
@@ -46,12 +47,7 @@ impl FileDialogState {
                 Ok(rt.block_on(async {
                     let dialog = rfd::AsyncFileDialog::new()
                         .add_filter("VRM", &["vrm"])
-                        .set_title(lang.pick(
-                            "VRM モデルを選択 (0.x / 1.0)",
-                            "Select VRM model (0.x or 1.0)",
-                            "选择VRM模型 (0.x / 1.0)",
-                            "VRM 모델 선택 (0.x / 1.0)",
-                        ));
+                        .set_title(t(lang, "Select VRM model (0.x or 1.0)"));
                     dialog
                         .pick_file()
                         .await

@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "RusTuberV 使用攝影機追蹤您的臉部表情、姿勢和手部動作，讓虛擬角色做出相同的動作。";
+"NSLocalNetworkUsageDescription" = "開啟 NDI 傳送後，RusTuberV 會接受同一區域網路中 OBS 等應用程式的連線要求，僅傳送虛擬角色影像。";

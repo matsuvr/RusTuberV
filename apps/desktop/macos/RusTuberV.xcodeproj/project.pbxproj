@@ -9,7 +9,7 @@
 			buildConfigurationList = 760BA64703AD001200000006;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = ja;
-			knownRegions = (ja, en, "zh-Hans", ko);
+			knownRegions = (ja, en, "zh-Hans", "zh-Hant", ko);
 			mainGroup = 760BA64703AD001200000002;
 			projectDirPath = "";
 			projectRoot = "";

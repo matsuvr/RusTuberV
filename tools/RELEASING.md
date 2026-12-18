@@ -11,7 +11,7 @@ RusTuberV は Microsoft Store と Mac App Store で無料配布する。
 リポジトリのルートから Cargo.toml のバージョンを指定する。
 
 ```powershell
-.\tools\package-windows.ps1 -Version 0.2.8
+.\tools\package-windows.ps1 -Version 1.0.1
 ```
 
 MSYS2、NDI SDK、MakeAppx.exe の配置が標準と異なる場合は、それぞれ
@@ -20,9 +20,9 @@ MSYS2、NDI SDK、MakeAppx.exe の配置が標準と異なる場合は、それ�
 [Store の ID と Publisher](windows-installer.appxmanifest) を維持した MSIX を作成する。
 [Microsoft Store の採番規則](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix)に合わせ、
 MSIX のメジャー番号はアプリのメジャー番号に 1 を足し、第 4 要素は 0 に固定する。
-アプリ `0.2.8` の場合、MSIX は `1.2.8.0` になる。更新時は Partner Center の前回の番号を上回ることを確認する。
+アプリ `1.0.1` の場合、MSIX は `2.0.1.0` になる。更新時は Partner Center の前回の番号を上回ることを確認する。
 
-`release/win-RusTuberV-0.2.8-x64.msix` を Partner Center に登録する。
+`release/win-RusTuberV-1.0.1-x64.msix` を Partner Center に登録する。
 署名は Store が行う。申請オプションには、Spout2 が OBS と名前付き共有メモリや
 ミューテックスを共有するために `runFullTrust` を使うことを記載する。
 価格を無料に設定し、各言語の説明とスクリーンショットを登録する。
@@ -38,7 +38,7 @@ export NDI_SDK_DIR="/Library/NDI SDK for Apple"
 export DEVELOPMENT_TEAM="TEAM_ID"
 export BUILD_NUMBER=3
 bash tools/build-macos.sh
-open release/RusTuberV-1.0.0-3.xcarchive
+open release/RusTuberV-1.0.1-3.xcarchive
 ```
 
 [ビルドスクリプト](build-macos.sh)は Cargo からバージョンを取得し、Xcode の自動署名で

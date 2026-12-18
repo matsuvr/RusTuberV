@@ -162,13 +162,14 @@ impl MetricsExportState {
     fn status(&self, lang: UiLanguage) -> String {
         match &self.phase {
             ExportPhase::Disabled => lang
-                .pick("無効", "disabled", "已禁用", "비활성화")
+                .pick("無効", "disabled", "已禁用", "已停用", "비활성화")
                 .to_string(),
             ExportPhase::WaitingForTracking => lang
                 .pick(
                     "ライブトラッキング待ち",
                     "waiting for live tracking",
                     "等待实时跟踪",
+                    "等待即時追蹤",
                     "실시간 트래킹 대기 중",
                 )
                 .to_string(),
@@ -176,6 +177,7 @@ impl MetricsExportState {
                 UiLanguage::Ja => format!("ウォームアップ中（{:.0}秒）", WARMUP_SECONDS),
                 UiLanguage::En => format!("warming up ({:.0}s)", WARMUP_SECONDS),
                 UiLanguage::Zh => format!("预热中（{:.0}秒）", WARMUP_SECONDS),
+                UiLanguage::ZhHant => format!("暖機中（{:.0} 秒）", WARMUP_SECONDS),
                 UiLanguage::Ko => format!("준비 중 ({:.0}초)", WARMUP_SECONDS),
             },
             ExportPhase::Recording => match lang {
@@ -191,6 +193,10 @@ impl MetricsExportState {
                     "记录中 {}/{}（间隔{:.0}秒）",
                     self.samples_written, MAX_SAMPLES, SAMPLE_INTERVAL_SECONDS
                 ),
+                UiLanguage::ZhHant => format!(
+                    "記錄中 {}/{}（每 {:.0} 秒一次）",
+                    self.samples_written, MAX_SAMPLES, SAMPLE_INTERVAL_SECONDS
+                ),
                 UiLanguage::Ko => format!(
                     "기록 중 {}/{} ({:.0}초 간격)",
                     self.samples_written, MAX_SAMPLES, SAMPLE_INTERVAL_SECONDS
@@ -200,12 +206,14 @@ impl MetricsExportState {
                 UiLanguage::Ja => format!("完了（{MAX_SAMPLES}サンプル）"),
                 UiLanguage::En => format!("complete ({MAX_SAMPLES} samples)"),
                 UiLanguage::Zh => format!("完成（{MAX_SAMPLES}个样本）"),
+                UiLanguage::ZhHant => format!("完成（{MAX_SAMPLES} 筆樣本）"),
                 UiLanguage::Ko => format!("완료 ({MAX_SAMPLES}개 샘플)"),
             },
             ExportPhase::Failed(error) => match lang {
                 UiLanguage::Ja => format!("失敗: {error}"),
                 UiLanguage::En => format!("failed: {error}"),
                 UiLanguage::Zh => format!("失败: {error}"),
+                UiLanguage::ZhHant => format!("失敗：{error}"),
                 UiLanguage::Ko => format!("실패: {error}"),
             },
         }

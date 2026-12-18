@@ -1,6 +1,6 @@
 # RusTuberV 利用マニュアル
 
-**日本語** · [English](../en/README.md) · [简体中文](../zh-CN/README.md) · [한국어](../ko/README.md)
+**日本語** · [English](../en/README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [한국어](../ko/README.md)
 
 Webカメラで顔や手の動きをVRMアバターに反映し、NDI・Spout2・Syphonで配信アプリへ映像を送れます。表情や画角を調整して使います。
 
