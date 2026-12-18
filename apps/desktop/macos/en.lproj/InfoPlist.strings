@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "RusTuberV uses the camera to animate your avatar with your facial expressions, posture and hand movements.";
+"NSLocalNetworkUsageDescription" = "When you start NDI, RusTuberV accepts connections from apps such as OBS on your local network and sends only the avatar video.";

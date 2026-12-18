@@ -54,7 +54,7 @@ curl -fL -o assets/models/hand_landmarker.task https://storage.googleapis.com/me
 
 取得するモデルのバージョンは、[モデルマニフェスト](../assets/models/manifest.toml)のSHA-256と対応させてください。アプリはモデル読み込み時にハッシュを照合します。
 
-MediaPipeのネイティブライブラリは、実行ファイルの隣に配置できます。初回の推論開始時にネットワーク経由で公式PyPI wheelから取得し、キャッシュする方法にも対応しています。ライブラリを指定する場合は、`MEDIAPIPE_LIB`にMediaPipe 0.10.35の対応ライブラリへのパスを設定します。
+ストア向けのビルドスクリプトが、公式PyPI wheelのSHA-256を検証してMediaPipe 0.10.35を同梱します。アプリは実行時にライブラリをダウンロードしません。単体バイナリでの開発時には、対応する `libmediapipe.dll` または `libmediapipe.dylib` を実行ファイルの隣に置くか、`MEDIAPIPE_LIB` に絶対パスを指定します。Macの `.app` は常に `Contents/Frameworks` のライブラリを使います。
 
 ## Windowsでのビルド
 
@@ -83,7 +83,7 @@ LLVMの`libunwind.dll`とライセンスも同梱します。
 .\tools\package-windows.ps1 -Version 0.2.3
 ```
 
-`release/`に`win-RusTuberV-0.2.3-x64.zip`と同名の`.zip.sha256`ファイルが生成されます。パッケージにはライセンス文書、設定、利用マニュアルも含まれます。Windowsインストーラーの作成と署名は[MSIXインストーラーの配布手順](RELEASING.md#msixインストーラー)を参照してください。Macの配布ZIPは`mac-RusTuberV-<バージョン>-arm64.zip`形式です。
+`release/`に`win-RusTuberV-0.2.3-x64.zip`と同名の`.zip.sha256`ファイルが生成されます。パッケージにはライセンス文書、設定、利用マニュアルも含まれます。Windowsインストーラーの作成と署名は[MSIXインストーラーの配布手順](RELEASING.md#msixインストーラー)を参照してください。
 
 ### 基本構成でのビルド
 
@@ -96,49 +96,33 @@ LLVMの`libunwind.dll`とライセンスも同梱します。
 
 ## macOSでのビルド
 
-NDI出力を含む場合はmacOS用のStandard SDKをインストールし、SDKの配置先を指定します。
+Xcodeの初期設定を済ませ、Metal Toolchainと[NDI Standard SDK](https://ndi.video/for-developers/ndi-sdk/)をインストールします。Metalコンパイラーがない場合は `xcodebuild -downloadComponent MetalToolchain` で取得できます。
 
 ```sh
 export NDI_SDK_DIR="/Library/NDI SDK for Apple"
-cargo build --release --locked -p vtuber-desktop -j 1
-./target/release/RusTuberV
-```
-
-Clang / libclangをビルド環境から参照できるようにしてください。`LIBCLANG_PATH`でライブラリのディレクトリを指定できます。
-
-ローカル実行用の`.app`を作る場合は、同じ環境で次を実行します。
-
-```sh
 bash tools/build-macos.sh
-open target/release/RusTuberV.app
+open target/release/RusTuberV.xcarchive/Products/Applications/RusTuberV.app
 ```
 
-[ビルドスクリプト](build-macos.sh)はアイコン、モデルマニフェスト、トラッキング設定を配置し、アドホック署名を行います。NDIライブラリはインストール済みSDKを参照します。配布向けのランタイム同梱、署名、ZIP作成は[配布手順](RELEASING.md)を参照してください。
+[ビルドスクリプト](build-macos.sh)はMediaPipe、NDI、固定リビジョンのSyphon.frameworkを同梱し、XcodeでApp Sandboxを有効にしたアーカイブを作成します。`DEVELOPMENT_TEAM` を指定しない場合はローカル確認用のアドホック署名になります。この場合だけ、ライブラリの署名にTeam IDが付かないためHardened Runtimeを無効にします。チーム署名とHardened Runtimeを有効にした提出用ビルドは[Mac App Storeの手順](RELEASING.md#mac-app-store)を参照してください。
 
-基本構成では次を実行します。
+### 単体バイナリでの開発
+
+NDIのランタイムをSDKから読み込む場合は、起動時にライブラリの場所を指定します。Syphonを使う場合は実行ファイルの隣にフレームワークを置きます。
 
 ```sh
-cargo build --release --locked -p vtuber-desktop --no-default-features -j 1
+cargo build --quiet --release --locked -p vtuber-desktop -j 1
+bash tools/build-syphon-macos.sh target/release
+export DYLD_LIBRARY_PATH="$NDI_SDK_DIR/lib/macOS"
+export MEDIAPIPE_LIB="$PWD/target/release/RusTuberV.xcarchive/Products/Applications/RusTuberV.app/Contents/Frameworks/libmediapipe.dylib"
 ./target/release/RusTuberV
 ```
 
-### macOSのSyphon出力
-
-`tools/build-macos.sh`は固定リビジョンの公式Syphon.frameworkをビルドして
-`.app/Contents/Frameworks`に同梱し、ライセンスとアドホック署名も追加します。
-XcodeのMetalコンパイラーが必要です。WindowsのSpout2とは別のバックエンドです。
-NDI SDKの有無とは独立して利用できます。
-
-`cargo run`などで単体バイナリを使う場合は、対応する出力ディレクトリに
-フレームワークを置きます（debugなら`target/debug`）。
-
-```sh
-bash tools/build-syphon-macos.sh target/debug
-```
+NDIなしでビルドする場合は `cargo build` に `--no-default-features` を追加します。SyphonはNDI SDKの有無とは独立して利用できます。
 
 ## 起動オプション
 
-起動時にVRMファイルを指定できます。
+開発用の単体バイナリでは、起動時にVRMファイルを指定できます。
 
 ```powershell
 .\target\release\RusTuberV.exe --model "C:\Avatars\avatar.vrm"
@@ -174,5 +158,4 @@ bash tools/build-syphon-macos.sh target/debug
 
 ## 配布物の作成
 
-配布ZIPの作成と確認は[配布手順](RELEASING.md)を参照してください。Windowsのビルドと梱包、Macのランタイム同梱・署名・ZIP化の手順を記載しています。
-
+Microsoft Store向けのMSIXとMac App Store向けのXcodeアーカイブの作成方法は[配布手順](RELEASING.md)を参照してください。

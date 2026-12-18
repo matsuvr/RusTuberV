@@ -118,6 +118,18 @@ impl std::error::Error for StartupError {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn enable_window_blur(
+    _: bevy::ecs::system::NonSendMarker,
+    primary: Single<Entity, With<bevy::window::PrimaryWindow>>,
+) {
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+        if let Some(window) = windows.get_window(*primary) {
+            window.set_blur(true);
+        }
+    });
+}
+
 fn run() -> Result<(), StartupError> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let _power_notifications =
@@ -177,7 +189,16 @@ fn run() -> Result<(), StartupError> {
     // Metal surface creation/acquisition accesses NSView/NSWindow. Keep it on
     // the macOS main thread alongside the sleep/wake notifications.
     #[cfg(target_os = "macos")]
-    let plugins = plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
+    let plugins = plugins
+        .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                transparent: true,
+                composite_alpha_mode: bevy::window::CompositeAlphaMode::PostMultiplied,
+                ..default()
+            }),
+            ..default()
+        });
     let mut app = App::new();
     app.insert_resource(sources)
         // Avatar output must keep its cadence while OBS or another app has focus.
@@ -202,6 +223,9 @@ fn run() -> Result<(), StartupError> {
         .insert_resource(Orchestrator::new(managed_root))
         .add_plugins(AppRuntimePlugin)
         .add_plugins(UiShellPlugin);
+
+    #[cfg(target_os = "macos")]
+    app.add_systems(Startup, enable_window_blur);
 
     configure_execution_schedules(&mut app);
 

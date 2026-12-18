@@ -14,7 +14,7 @@ Animate a VRM avatar with your webcam and send it to OBS through NDI, Spout2, or
 
 | Item | What it does |
 | --- | --- |
-| The complete RusTuberV application folder | Displays your avatar |
+| RusTuberV | Displays your avatar |
 | An avatar `.vrm` file | Your on-screen character. VRM 0.x and 1.0 are supported |
 | A webcam | Captures your face and hands. A built-in camera works too |
 
@@ -22,11 +22,11 @@ For streaming or recording, install [OBS Studio](https://obsproject.com/) as wel
 
 ### Open the application
 
-On Windows, open the `.msix` file to install the app, then launch **RusTuberV** from the Start menu. For the ZIP edition, right-click the ZIP and choose **Extract All**, then open **RusTuberV.exe** in the extracted folder.
+On Windows, install **RusTuberV** from the Microsoft Store and open it from the Start menu.
 
-**Keep the folder's contents together.** Run RusTuberV.exe from the extracted folder.
+On Mac, install **RusTuberV** from the Mac App Store and open it from Applications.
 
-On Mac, extract the ZIP, move RusTuberV.app to Applications, and open it. For first-launch approval, use System Settings → Privacy & Security → Open Anyway.
+Allow camera access for tracking when prompted. If you use NDI, allow local network access to send avatar video.
 
 Select **ENGLISH** in the language buttons at the bottom left to use the labels shown in this guide.
 
@@ -193,11 +193,9 @@ NDI® is a registered trademark of Vizrt NDI AB.
 
 ### Startup checks
 
-For the ZIP edition, extract the entire archive and keep all bundled files together. On Windows, a startup error dialog shows the cause and the affected configuration file or managed folder path.
+On Windows, a startup error dialog shows the cause and the affected configuration file or managed folder path.
 
 For a `settings.toml` or `tracking_profile.toml` error, back up the indicated file and check its TOML syntax and configuration version. If a newer app version saved the settings, use a compatible app version. For access errors, check read/write permissions at the displayed path. Include the app version and the complete error text when reporting a problem.
-
-See the [release notes](https://github.com/matsuvr/RusTuberV/releases/latest) for system requirements and first-launch details on Mac.
 
 ### Problems after startup
 
@@ -217,7 +215,7 @@ See the [release notes](https://github.com/matsuvr/RusTuberV/releases/latest) fo
 | Adding an NDI source | Install DistroAV and the required NDI Runtime, then restart OBS |
 | NDI sender selection | Check that RusTuberV says Sending. Reopen the Source name list in OBS |
 | Receivers reads 0 | Select RusTuberV in OBS and make the source visible. Receivers counts connections receiving the video |
-| NDI runtime | Keep the complete app folder together. For NDI, install the runtime specified by the app distributor |
+| NDI runtime | Update RusTuberV in the store. For OBS, install DistroAV and its required NDI Runtime |
 | Model loading failed | Check that the file is a `.vrm`, then try Retry load. Try another avatar too |
 
 ### Check your camera image

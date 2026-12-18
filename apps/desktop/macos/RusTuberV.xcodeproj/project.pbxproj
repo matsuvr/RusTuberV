@@ -1,0 +1,92 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		760BA64703AD001200000001 = {
+			isa = PBXProject;
+			buildConfigurationList = 760BA64703AD001200000006;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ja;
+			knownRegions = (ja, en, "zh-Hans", ko);
+			mainGroup = 760BA64703AD001200000002;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (760BA64703AD001200000004);
+		};
+		760BA64703AD001200000002 = {
+			isa = PBXGroup;
+			children = (760BA64703AD001200000003);
+			sourceTree = "<group>";
+		};
+		760BA64703AD001200000003 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			path = RusTuberV.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		760BA64703AD001200000004 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 760BA64703AD001200000007;
+			buildPhases = (760BA64703AD001200000005);
+			buildRules = ();
+			dependencies = ();
+			name = RusTuberV;
+			productName = RusTuberV;
+			productReference = 760BA64703AD001200000003;
+			productType = "com.apple.product-type.application";
+		};
+		760BA64703AD001200000005 = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Embed Rust application and sign runtimes";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\ncd \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH\"\nditto \"$RUSTUBERV_CONTENTS\" .\nfor runtime in Frameworks/*.dylib Frameworks/Syphon.framework; do\n    codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --options runtime --timestamp=none \"$runtime\"\ndone\n";
+		};
+		760BA64703AD001200000006 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (760BA64703AD001200000008);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		760BA64703AD001200000007 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (760BA64703AD001200000009);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		760BA64703AD001200000008 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		760BA64703AD001200000009 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = RusTuberV.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.matsuvr.RusTuberV;
+				PRODUCT_NAME = RusTuberV;
+				STRIP_INSTALLED_PRODUCT = NO;
+			};
+			name = Release;
+		};
+	};
+	rootObject = 760BA64703AD001200000001;
+}

@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "カメラ映像から顔・姿勢・手の動きを読み取り、アバターに反映します。";
+"NSLocalNetworkUsageDescription" = "NDI送信を開始すると、同じネットワーク上のOBSなどからの接続を受け付け、アバター映像だけを送ります。";

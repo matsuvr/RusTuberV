@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "RusTuberV는 카메라로 표정과 자세, 손동작을 인식하여 아바타에 반영합니다.";
+"NSLocalNetworkUsageDescription" = "NDI 전송을 시작하면 같은 네트워크에서 OBS 등의 앱이 보내는 연결 요청을 수락하고 아바타 영상만 전송합니다.";

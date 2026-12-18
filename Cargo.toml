@@ -15,11 +15,11 @@ members = [
   "tools/xtask",
   "tools/looking-glass-device",
 ]
-exclude = ["vendor/spout2-sys", "vendor/mediapipe-rs", "vendor/nokhwa", "vendor/nokhwa-bindings-windows", "vendor/bevy_window", "vendor/bevy_vrm1"]
+exclude = ["vendor/spout2-sys", "vendor/mediapipe-rs", "vendor/nokhwa", "vendor/nokhwa-bindings-windows", "vendor/winit", "vendor/bevy_window", "vendor/bevy_vrm1"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.8"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 # Minimum supported compiler; rust-toolchain.toml follows the stable channel.
@@ -31,7 +31,7 @@ repository = "https://github.com/matsuvr/RusTuberV"
 bevy = { version = "=0.20.0", features = ["bevy_ui_widgets", "complex_script_segmentation"] }
 bevy_looking_glass = { git = "https://github.com/matsuvr/bevy-looking-glass-rs", rev = "bd5ced058c85898bf0eb92d637a0a75e7b7f9a0b", version = "=0.1.1" }
 bevy_vrm1 = { git = "https://github.com/not-elm/bevy_vrm1", tag = "v0.10.0" }
-mediapipe = { git = "https://github.com/nikicat/mediapipe-rs", rev = "527037fa0fe1339750140283930bbb9560460e9e", version = "=0.1.0" }
+mediapipe = { git = "https://github.com/nikicat/mediapipe-rs", rev = "527037fa0fe1339750140283930bbb9560460e9e", version = "=0.1.0", default-features = false }
 rfd = { version = "=0.17.2", default-features = false }
 
 # ADR-009 fixes mediapipe-rs at this revision. It is vendored under
@@ -43,6 +43,8 @@ mediapipe = { path = "vendor/mediapipe-rs" }
 
 # Local fixes for camera and window lifetime across sleep transitions.
 [patch.crates-io]
+# Backport AppKit window blur until Bevy supports winit 0.31.
+winit = { path = "vendor/winit" }
 spout2-sys = { path = "vendor/spout2-sys" }
 nokhwa = { path = "vendor/nokhwa" }
 nokhwa-bindings-windows = { path = "vendor/nokhwa-bindings-windows" }

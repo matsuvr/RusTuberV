@@ -996,6 +996,11 @@ mod tests {
                     .map(|s| s.key.as_str())
                     .collect::<BTreeSet<_>>();
                 assert_eq!(keys.len(), view.specs.len());
+                assert!(view.specs.iter().any(|spec| matches!(
+                    &spec.kind,
+                    Kind::Button(UiCommand::Link(url), true)
+                        if url == "https://github.com/matsuvr/RusTuberV/blob/main/PRIVACY.md"
+                )));
                 for spec in &view.specs {
                     assert!(spec.parent.is_empty() || keys.contains(spec.parent.as_str()));
                 }

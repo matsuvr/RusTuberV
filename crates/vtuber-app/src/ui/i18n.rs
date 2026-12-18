@@ -85,6 +85,7 @@ pub(crate) fn t(lang: UiLanguage, key: &str) -> &str {
 "Press Escape or Space to return to the standard expression." => lang.pick("ESCまたはスペースキーで標準の表情に戻ります","Press Escape or Space to return to the standard expression.","按 Esc 或空格键可恢复为标准表情。","Esc 또는 스페이스 키를 누르면 표준 표정으로 돌아갑니다."),
 "Press a key to select an expression. Press the same key again to clear it." => lang.pick("キーを押すと表情を選択し、同じキーをもう一度押すと解除します。","Press a key to select an expression. Press the same key again to clear it.","按键可选择表情，再次按下同一按键可取消。","키를 눌러 표정을 선택하고 같은 키를 다시 누르면 해제합니다."),
 "Preview camera…" => lang.pick("カメラ映像を確認…","Preview camera…","查看摄像头影像…","카메라 영상 확인…"),
+"Privacy policy" => lang.pick("プライバシーポリシー","Privacy policy","隐私政策","개인정보 처리방침"),
 "Quality" => lang.pick("品質","Quality","质量","품질"),
 "Querying Bridge…" => lang.pick("Bridgeから取得中…","Querying Bridge…","正在查询Bridge…","Bridge에서 가져오는 중…"),
 "Reach ratio" => lang.pick("リーチ比","Reach ratio","伸展比例","뻗기 비율"),

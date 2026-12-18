@@ -77,19 +77,27 @@ pub fn lib() -> Result<&'static Lib> {
 fn load() -> Result<Lib> {
     let mut searched = Vec::new();
 
-    let source = if let Some(p) = std::env::var_os("MEDIAPIPE_LIB") {
+    let executable = std::env::current_exe()?;
+    let source = if cfg!(target_os = "macos")
+        && executable
+            .parent()
+            .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
+    {
+        // An app bundle loads only its signed copy, even if an override is set.
+        LibrarySource::Packaged(
+            executable
+                .with_file_name("../Frameworks")
+                .join(TARGET.lib_file_name),
+        )
+    } else if let Some(p) = std::env::var_os("MEDIAPIPE_LIB") {
         let p = PathBuf::from(p);
         if !p.exists() {
             searched.push(p.clone());
             return Err(Error::LibraryNotFound { searched });
         }
         LibrarySource::Env(p)
-    } else if let Some(packaged) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(TARGET.lib_file_name)))
-        .filter(|path| path.is_file())
-    {
-        LibrarySource::Packaged(packaged)
+    } else if executable.with_file_name(TARGET.lib_file_name).is_file() {
+        LibrarySource::Packaged(executable.with_file_name(TARGET.lib_file_name))
     } else {
         let cached = cache_path()?;
         if cached.exists() {

@@ -516,6 +516,13 @@ fn navigation(v: &mut View, pane: Pane, state: &UiState, lang: UiLanguage, sideb
             }
         }
     }
+    v.button(
+        "privacy-policy",
+        "navigation",
+        t(lang, "Privacy policy"),
+        UiCommand::Link("https://github.com/matsuvr/RusTuberV/blob/main/PRIVACY.md".into()),
+        true,
+    );
 }
 
 fn text(v: &mut View, key: &str, parent: &str, lang: UiLanguage, label: &str) {

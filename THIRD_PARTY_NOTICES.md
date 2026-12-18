@@ -50,7 +50,7 @@ the MIT terms of this application.
 ## NDI® runtime
 
 This application uses the NDI Standard SDK runtime for
-transparent avatar output. The runtime DLL is not included in the normal
+transparent avatar output. The runtime library is not included in the normal
 source tree and must only be staged from the exact SDK package used for a
 release, after its license agreement and SDK documentation have been checked.
 An SDK-free build remains available via `--no-default-features`.
@@ -62,19 +62,18 @@ NDI® is a registered trademark of Vizrt NDI AB. See the official
 The NDI runtime is a separate proprietary component and is not covered by the
 MIT terms of this application. A release that bundles it must
 include the exact SDK license/notice material required by that SDK package.
-The repository's cargo xtask ndi package command requires that material as
-an explicit input and records its SHA-256 in the generated package manifest.
-A ZIP that includes the runtime must also include
-`Processing.NDI.Lib.Licenses.txt` from the same SDK `Bin\x64` directory.
+The Windows MSIX includes `Processing.NDI.Lib.Licenses.txt` from the SDK's
+`Bin\x64` directory. The Mac app includes `licenses/libndi_licenses.txt` from
+`lib/macOS`. Both packages include the SDK license agreement and RUNTIME-TERMS.txt.
 
 This project does not redistribute NDI Tools, NDI Advanced/HX components,
 audio codecs, SDK headers, import libraries, or build artifacts. The runtime
 is loaded application-locally; the package process does not install anything
 into a system directory or edit PATH.
 
-## LLVM libunwind and MinGW-w64 CRT (Windows release ZIP)
+## LLVM libunwind and MinGW-w64 CRT (Windows MSIX)
 
-CLANG64 Windows release ZIPs include MSYS2's unmodified `libunwind.dll` and
+CLANG64 Windows MSIX packages include MSYS2's unmodified `libunwind.dll` and
 its license at `licenses/LLVM-libunwind-LICENSE.txt`. The executable also links
 MinGW-w64 CRT code; its notices are included under `licenses/MinGW-w64-CRT/`.
 These components retain their own licenses. Windows system libraries are
@@ -86,6 +85,12 @@ The Rust sender boundary uses
 [grafton-ndi v1.0.0](https://github.com/GrantSparks/grafton-ndi), licensed
 under Apache-2.0. Its source and license are obtained through Cargo; the NDI
 SDK runtime remains a separately governed distribution component.
+
+## winit (macOS window blur)
+
+`vendor/winit` contains the library sources of [winit 0.30.13](https://github.com/rust-windowing/winit/tree/v0.30.13)
+under Apache-2.0. RusTuberV uses AppKit's NSVisualEffectView behind the
+Metal view on macOS. The original license is included.
 
 ## bevy_window (monitor disconnect lifetime)
 
@@ -114,11 +119,11 @@ text and provenance are included; see its `PATCHES.md` for changes and limits.
 `527037fa0fe1339750140283930bbb9560460e9e`, licensed under Apache-2.0. Its
 `LICENSE` and `NOTICE` files are retained in the vendored directory. The copy
 adds the MediaPipe Pose Landmarker bindings alongside the existing face tasks;
-the upstream face API is unchanged. The loader also supports a native library
-shipped beside the executable. Windows release ZIPs include the official
-MediaPipe Tasks 0.10.35 `libmediapipe.dll`, extracted from the SHA-256-verified
-PyPI wheel, with the wheel's license in `licenses/MediaPipe-LICENSE.txt`.
-Source builds without a packaged library retain the upstream download behavior.
+the upstream face API is unchanged. The Mac application loads the signed
+library from `Contents/Frameworks`. The Windows MSIX places it beside the executable.
+Both include MediaPipe Tasks 0.10.35 from the SHA-256-verified official PyPI
+wheel and its license in `licenses/MediaPipe-LICENSE.txt`. Runtime downloads
+are disabled in this workspace.
 
 ## MyoHub MyoArm anatomical parameters
 

@@ -14,7 +14,7 @@
 
 | 需要准备 | 用途 |
 | --- | --- |
-| 完整的 RusTuberV 应用文件夹 | 显示虚拟形象 |
+| RusTuberV | 显示虚拟形象 |
 | 虚拟形象的 `.vrm` 文件 | 作为你在画面中的角色。支持 VRM 0.x 和 1.0 |
 | 摄像头 | 拍摄脸部和双手。电脑内置摄像头也可以 |
 
@@ -22,11 +22,11 @@
 
 ### 打开应用
 
-在 Windows 上打开 `.msix` 文件进行安装，然后从开始菜单启动 **RusTuberV**。如果使用 ZIP 版，请右键选择 **“全部解压缩”**，再打开文件夹中的 **RusTuberV.exe**。
+在 Windows 上，从 Microsoft Store 安装 **RusTuberV**，然后从开始菜单启动。
 
-**请把文件夹内的文件放在一起。** 在解压后的文件夹中运行RusTuberV.exe。
+在 Mac 上，从 Mac App Store 安装 **RusTuberV**，然后从“应用程序”文件夹打开。
 
-在Mac上解压ZIP，将RusTuberV.app移到“应用程序”文件夹并打开。首次启动的许可可在“系统设置”→“隐私与安全性”→“仍要打开”中设置。
+收到提示时，请允许访问摄像头以跟踪动作。如果使用 NDI 发送视频，还需允许访问本地网络。
 
 点击左下角的 **“中文”**，即可使用本手册中的界面文字。
 
@@ -193,11 +193,9 @@ NDI® is a registered trademark of Vizrt NDI AB.
 
 ### 启动时的检查
 
-如果使用 ZIP 版，请完整解压并将所有附带文件放在一起。在 Windows 上，启动错误对话框会显示原因，以及相关配置文件或应用管理文件夹的路径。
+在 Windows 上，启动错误对话框会显示原因，以及相关配置文件或应用管理文件夹的路径。
 
 如果错误涉及 `settings.toml` 或 `tracking_profile.toml`，请备份所显示的文件，并检查TOML格式和配置版本。如果配置由较新版本的应用保存，请使用兼容的应用版本。访问失败时，请检查所示路径的读写权限。反馈问题时，请附上应用版本及完整错误文本。
-
-环境要求和Mac首次启动的详细步骤请查阅[发行说明](https://github.com/matsuvr/RusTuberV/releases/latest)。
 
 ### 启动后的问题
 
@@ -217,7 +215,7 @@ NDI® is a registered trademark of Vizrt NDI AB.
 | 添加NDI来源 | 安装DistroAV及所需的NDI Runtime，然后重新打开OBS |
 | NDI发送源 | 确认RusTuberV显示发送中，然后重新展开来源名称列表 |
 | 显示接收端数量为0 | 在OBS中选择RusTuberV并显示该来源。接收端数量表示正在接收视频的连接数 |
-| NDI运行库 | 将应用文件夹中的文件放在一起。使用NDI时，请准备分发方指定的运行库 |
+| NDI运行库 | 在应用商店中更新 RusTuberV。请为 OBS 安装 DistroAV 和所需的 NDI Runtime |
 | 加载失败 | 确认文件是`.vrm`，再尝试重新加载。也可以用另一个虚拟形象测试 |
 
 ### 查看自己的摄像头画面

@@ -2,10 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ja</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
     <key>CFBundleExecutable</key>
     <string>RusTuberV</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.matsuvr.RusTuberV</string>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleName</key>
     <string>RusTuberV</string>
     <key>CFBundleDisplayName</key>
@@ -15,9 +19,11 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.5</string>
+    <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
-    <string>0.2.5</string>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.video</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -25,6 +31,10 @@
     <key>NSCameraUsageDescription</key>
     <string>カメラ映像から顔・姿勢・手の動きを読み取り、アバターに反映します。</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>NDIでアバター映像を同じネットワークの配信ソフトに送信します。</string>
+    <string>NDI送信を開始すると、同じネットワーク上のOBSなどからの接続を受け付け、アバター映像だけを送ります。</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_ndi._tcp</string>
+    </array>
 </dict>
 </plist>

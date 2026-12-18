@@ -18,9 +18,12 @@ test "$(git -C "$work" rev-parse HEAD)" = "$revision"
 xcodebuild -project "$work/Syphon.xcodeproj" -scheme Syphon \
     -configuration Release -derivedDataPath "$work/build" \
     ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES MACOSX_DEPLOYMENT_TARGET=14.0 \
-    CODE_SIGNING_ALLOWED=NO build
+    CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf-with-dsym build
 framework="$work/build/Build/Products/Release/Syphon.framework"
 test -f "$framework/Syphon"
+if [[ -n "${2:-}" ]]; then
+    ditto "$framework.dSYM" "$2/Syphon.framework.dSYM"
+fi
 ditto "$framework" "$destination/Syphon.framework"
 codesign --force --sign - "$destination/Syphon.framework"
 codesign --verify --strict "$destination/Syphon.framework"

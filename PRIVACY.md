@@ -30,13 +30,14 @@
 保存データの保護にはOSのアクセス制御を利用します。自動削除期限はありません。アプリを終了してから、次の場所で必要なファイルを確認・バックアップし、不要なコピーや設定を削除できます。診断ファイルは出力先で削除してください。
 
 - Windows — %APPDATA%\RusTuberV の data と config。Store版では %LOCALAPPDATA%\Packages\44601F0F.RusTuberV_1s136nsdgyh8j 以下に保存される場合もあります。
-- macOS — ~/Library/Application Support/RusTuberV
+- Mac App Store — `~/Library/Containers/io.github.matsuvr.RusTuberV/Data/Library/Application Support/RusTuberV`
+- macOS（旧バージョン） — `~/Library/Application Support/RusTuberV`
 
 ### 問い合わせとライセンス
 
-[GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) は公開されます。顔写真、個人情報、ファイルパスを含むログなどは投稿しないでください。投稿内容は問い合わせ対応に使います。変更時はこのページと更新日を改めます。
 Mac App Store 版のお問い合わせは <matsu.xr@gmail.com> へお送りください。
 
+[GitHub Issues](https://github.com/matsuvr/RusTuberV/issues) は公開されます。顔写真、個人情報、ファイルパスを含むログなどは投稿しないでください。投稿内容は問い合わせ対応に使います。変更時はこのページと更新日を改めます。
 
 本プロジェクトのコードは [MITライセンス](LICENSE) のもとで現状のまま無保証で提供します。適用法が認める範囲で、作者と著作権者は利用に伴う損害等について責任を負いません。[第三者の素材やライブラリ](THIRD_PARTY_NOTICES.md)には各提供元の条件が適用されます。
 

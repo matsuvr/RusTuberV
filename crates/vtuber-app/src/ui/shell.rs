@@ -80,7 +80,13 @@ pub struct UiShellPlugin;
 impl Plugin for UiShellPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin)
-            .insert_resource(ClearColor(super::studio::AVATAR_BACKGROUND))
+            // Only the main viewport reveals the AppKit backdrop. The preview tile
+            // stays opaque and the separate video output keeps its zero alpha.
+            .insert_resource(ClearColor(if cfg!(target_os = "macos") {
+                super::studio::AVATAR_BACKGROUND.with_alpha(0.65)
+            } else {
+                super::studio::AVATAR_BACKGROUND
+            }))
             .init_resource::<super::landmarks::LandmarkImage>()
             .init_resource::<UiState>()
             .init_resource::<RetainedView>()
