@@ -22,9 +22,13 @@
 
 ### 打开应用
 
-在 Windows 上，从 Microsoft Store 安装 **RusTuberV**，然后从开始菜单启动。
+在 Windows 上，从 [Microsoft Store](https://apps.microsoft.com/detail/9n5j9m6fr7g2) 安装 **RusTuberV**，然后从开始菜单启动。
 
-在 Mac 上，从 Mac App Store 安装 **RusTuberV**，然后从“应用程序”文件夹打开。
+Mac 版：Mac App Store（审核中）。
+
+[![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2)
+
+如果不方便使用应用商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（旧版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下载。若要自行编译，请参阅[源码与构建说明](https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md)。
 
 收到提示时，请允许访问摄像头以跟踪动作。如果使用 NDI 发送视频，还需允许访问本地网络。
 

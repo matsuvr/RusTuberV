@@ -8,10 +8,12 @@ RusTuberV 是一款透過攝影機控制 VRM 虛擬角色的桌面應用程式�
 
 | 商店 | 系統需求 |
 | --- | --- |
-| Microsoft Store | Windows 10 版本 1809 以上或 Windows 11（x64） |
-| Mac App Store | Apple Silicon、macOS 14 以上 |
+| [![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2) | Windows 10 版本 1809 以上或 Windows 11（x64） |
+| Mac App Store（審核中） | Apple Silicon、macOS 14 以上 |
 
 RusTuberV 免費提供，內含推論模型和必要的執行階段。
+
+如果不方便使用應用程式商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（舊版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下載。若要自行編譯，請參閱[原始碼與建置說明](tools/BUILDING.md)。
 
 ## 開始使用
 

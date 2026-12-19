@@ -22,9 +22,13 @@
 
 ### 앱 열기
 
-Windows에서는 Microsoft Store에서 **RusTuberV**를 설치하고 시작 메뉴에서 실행하세요.
+Windows에서는 [Microsoft Store](https://apps.microsoft.com/detail/9n5j9m6fr7g2)에서 **RusTuberV**를 설치하고 시작 메뉴에서 실행하세요.
 
-Mac에서는 Mac App Store에서 **RusTuberV**를 설치하고 응용 프로그램 폴더에서 실행하세요.
+Mac 버전: Mac App Store (심사 중).
+
+[![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2)
+
+스토어를 이용하기 어렵다면 [BOOTH](https://matsuvr.booth.pm/items/8993812) 또는 [GitHub Releases(이전 버전 v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)에서 다운로드하세요. 직접 빌드하려면 [소스 및 빌드 안내](https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md)를 참고하세요.
 
 카메라 접근을 요청하면 트래킹에 사용할 수 있도록 허용하세요. NDI로 영상을 보낼 때는 로컬 네트워크 접근도 허용하세요.
 

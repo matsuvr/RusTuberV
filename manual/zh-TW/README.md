@@ -10,8 +10,12 @@
 
 ### 啟動程式並切換語言
 
-- **Windows**　從 Microsoft Store 安裝 RusTuberV，再從「開始」功能表啟動。
-- **Mac**　從 Mac App Store 安裝 RusTuberV，再從「應用程式」資料夾開啟。
+- **Windows**　從 [Microsoft Store](https://apps.microsoft.com/detail/9n5j9m6fr7g2) 安裝 RusTuberV，再從「開始」功能表啟動。
+- **Mac**：Mac App Store（審核中）。
+
+[![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2)
+
+如果不方便使用應用程式商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（舊版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下載。若要自行編譯，請參閱[原始碼與建置說明](https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md)。
 
 收到提示時，請允許存取攝影機以追蹤動作。若要透過 NDI 傳送影像，也請允許存取區域網路。
 

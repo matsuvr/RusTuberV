@@ -22,9 +22,13 @@ Webカメラで顔や手の動きをVRMアバターに反映し、NDI・Spout2�
 
 ### アプリを開く
 
-Windowsでは Microsoft Store からインストールし、スタートメニューから **RusTuberV** を開きます。
+Windowsでは [Microsoft Store](https://apps.microsoft.com/detail/9n5j9m6fr7g2) からインストールし、スタートメニューから **RusTuberV** を開きます。
 
-Macでは Mac App Store からインストールし、「アプリケーション」から **RusTuberV** を開きます。
+Mac版は Mac App Store（審査中） です。
+
+[![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2)
+
+ストアを利用しにくい場合は、[BOOTH](https://matsuvr.booth.pm/items/8993812)または[GitHub Releasesの旧版 v0.2.7](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)から入手できます。自分でビルドする場合は、[ソースとビルド手順](https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md)をご覧ください。
 
 カメラの使用を求められたら、トラッキングに使うために許可します。NDIで映像を送信する場合は、ローカルネットワークへのアクセスも許可してください。
 
