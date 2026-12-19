@@ -10,10 +10,12 @@ RusTuberV는 웹캠으로 VRM 아바타를 움직이는 데스크톱 앱입니�
 
 | 스토어 | 시스템 요구 사항 |
 | --- | --- |
-| Microsoft Store | Windows 10 버전 1809 이상 또는 Windows 11(x64) |
-| Mac App Store | Apple Silicon, macOS 14 이상 |
+| [![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2) | Windows 10 버전 1809 이상 또는 Windows 11(x64) |
+| Mac App Store (심사 중) | Apple Silicon, macOS 14 이상 |
 
 RusTuberV는 무료 앱이며 추론 모델과 필요한 런타임이 포함되어 있습니다.
+
+스토어를 이용하기 어렵다면 [BOOTH](https://matsuvr.booth.pm/items/8993812) 또는 [GitHub Releases(이전 버전 v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)에서 다운로드하세요. 직접 빌드하려면 [소스 및 빌드 안내](tools/BUILDING.md)를 참고하세요.
 
 ## 시작하기
 

@@ -10,10 +10,12 @@ WebカメラでVRMアバターを動かすデスクトップアプリです。�
 
 | ストア | 対応環境 |
 | --- | --- |
-| Microsoft Store | Windows 10 バージョン1809以降、Windows 11（x64） |
-| Mac App Store | Apple Silicon、macOS 14以降 |
+| [![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2) | Windows 10 バージョン1809以降、Windows 11（x64） |
+| Mac App Store（審査中） | Apple Silicon、macOS 14以降 |
 
 RusTuberVは無料です。推論モデルと必要なランタイムはアプリに含まれています。
+
+ストアを利用しにくい場合は、[BOOTH](https://matsuvr.booth.pm/items/8993812)または[GitHub Releasesの旧版 v0.2.7](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)から入手できます。自分でビルドする場合は、[ソースとビルド手順](tools/BUILDING.md)をご覧ください。
 
 ## はじめる
 

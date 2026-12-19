@@ -10,10 +10,12 @@ RusTuberV is a desktop app that animates a VRM avatar using your webcam. It foll
 
 | Store | Requirements |
 | --- | --- |
-| Microsoft Store | Windows 10 version 1809 or later, or Windows 11 (x64) |
-| Mac App Store | Apple silicon, macOS 14 or later |
+| [![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2) | Windows 10 version 1809 or later, or Windows 11 (x64) |
+| Mac App Store (in review) | Apple silicon, macOS 14 or later |
 
 RusTuberV is free and includes the inference models and required runtimes.
+
+If you can’t use the stores, get RusTuberV from [BOOTH](https://matsuvr.booth.pm/items/8993812) or [GitHub Releases (older version v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7). To build it yourself, see the [source and build instructions](tools/BUILDING.md).
 
 ## Get started
 
