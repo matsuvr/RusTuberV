@@ -1541,7 +1541,13 @@ fn quint_review() {
                     assert_eq!(id, &ids[number(&row["reviewed"]) as usize - 1]);
                     ("Importing", Some(path))
                 }
-                (None, Some(pending), ImportState::Idle) => ("Review", Some(&pending.path)),
+                (None, Some(pending), ImportState::Idle) => {
+                    assert_eq!(
+                        pending.source_id,
+                        ids[number(&row["reviewed"]) as usize - 1]
+                    );
+                    ("Review", Some(&pending.path))
+                }
                 (None, None, ImportState::Failed(_)) => ("Failed", None),
                 (None, None, ImportState::Idle) => ("Idle", None),
                 (None, None, ImportState::Success) => {

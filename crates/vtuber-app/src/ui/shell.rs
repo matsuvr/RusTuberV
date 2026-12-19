@@ -384,36 +384,59 @@ mod tests {
     #[ignore = "generated Quint ITF traces"]
     fn quint_preview_consent() {
         crate::quint_replay::traces("preview_consent", |states| {
-            let mut state = UiState::default();
-            let mut actions = ActionQueue::default();
-            state.sync_pane(Pane::PoseCamera);
+            let mut app = App::new();
+            app.init_resource::<UiState>()
+                .init_resource::<ActionQueue>()
+                .init_resource::<AppSettings>()
+                .init_resource::<PreviewState>()
+                .init_resource::<super::super::file_dialog::FileDialogState>()
+                .insert_resource(UiViewModel {
+                    pane: Pane::PoseCamera,
+                    ..default()
+                })
+                .add_message::<FileDragAndDrop>()
+                .add_systems(Update, session_update);
             for row in states {
-                match row["event"].as_str().unwrap() {
-                    "init" => {}
-                    "request" => state.preview_event(CameraPreviewEvent::Request),
-                    "confirm" => state.preview_event(CameraPreviewEvent::Confirm),
-                    "hide" => state.preview_event(CameraPreviewEvent::Hide),
-                    "camera" => state.sync_pane(Pane::PoseCamera),
-                    "other" => state.sync_pane(Pane::VrmCamera),
-                    "open" => state.set_controls_open(true),
-                    "close" => state.set_controls_open(false),
-                    "navigate" => state.emit(&mut actions, UiAction::SwitchPane(Pane::VrmCamera)),
-                    "select" => state.emit(&mut actions, UiAction::SelectCamera { index: 1 }),
-                    "unload" => state.emit(&mut actions, UiAction::UnloadAvatar),
-                    "import" => state.emit(
-                        &mut actions,
-                        UiAction::RequestAvatarImportReview {
-                            path: "A.vrm".into(),
-                        },
-                    ),
-                    other => panic!("{other}"),
-                }
+                app.world_mut()
+                    .resource_scope(|world, mut state: Mut<UiState>| {
+                        let mut actions = world.resource_mut::<ActionQueue>();
+                        match row["event"].as_str().unwrap() {
+                            "init" => {}
+                            "request" => state.preview_event(CameraPreviewEvent::Request),
+                            "confirm" => state.preview_event(CameraPreviewEvent::Confirm),
+                            "hide" => state.preview_event(CameraPreviewEvent::Hide),
+                            "camera" => world.resource_mut::<UiViewModel>().pane = Pane::PoseCamera,
+                            "other" => world.resource_mut::<UiViewModel>().pane = Pane::VrmCamera,
+                            "open" => state.set_controls_open(true),
+                            "close" => state.set_controls_open(false),
+                            "navigate" => {
+                                state.emit(&mut actions, UiAction::SwitchPane(Pane::VrmCamera))
+                            }
+                            "select" => {
+                                state.emit(&mut actions, UiAction::SelectCamera { index: 1 })
+                            }
+                            "unload" => state.emit(&mut actions, UiAction::UnloadAvatar),
+                            "import" => state.emit(
+                                &mut actions,
+                                UiAction::RequestAvatarImportReview {
+                                    path: "A.vrm".into(),
+                                },
+                            ),
+                            other => panic!("{other}"),
+                        }
+                    });
+                app.update();
+                let state = app.world().resource::<UiState>();
                 assert_eq!(state.controls_open, row["controls"]);
                 assert_eq!(
                     state.last_pane == Some(Pane::PoseCamera),
                     row["pane"] == "camera"
                 );
                 assert_eq!(format!("{:?}", state.camera_consent), row["phase"]);
+                assert_eq!(
+                    app.world().resource::<PreviewState>().visible,
+                    row["phase"] == "Visible"
+                );
             }
         });
     }

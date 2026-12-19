@@ -29,16 +29,23 @@ module review {
       else if (readImport) (if (contents == reviewed) "Loaded" else "Failed")
       else if (confirm) "Importing"
       else phase
+    val nextFile = if (choose) { if (op == "chooseA") 1 else 2 } else if (cancel) 0 else file
+    val nextContentsA = if (op == "editA") 3 - contentsA else contentsA
+    val nextReviewed = if (readReview) contents else if (cancel or choose) 0 else reviewed
+    val nextImported = if (readImport and contents == reviewed) contents else if (cancel or choose) 0 else imported
+    val nextChecked = after == "Review" and (op == "check" or (checked and op != "uncheck"))
     all {
-      contentsA' = if (op == "editA") 3 - contentsA else contentsA,
-      reviewed' = if (readReview) contents else if (cancel or choose) 0 else reviewed,
-      imported' = if (readImport and contents == reviewed) contents else if (cancel or choose) 0 else imported,
+      contentsA' = nextContentsA, reviewed' = nextReviewed, imported' = nextImported,
       phase' = after, event' = op,
-      file' = if (choose) { if (op == "chooseA") 1 else 2 } else if (cancel) 0 else file,
-      checked' = (after == "Review" and (op == "check" or (checked and op != "uncheck"))),
+      file' = nextFile, checked' = nextChecked,
       authorized' = and {
         (after == "Importing" and phase != after) implies (phase == "Review" and checked and op == "confirm"),
-        op == "stale" implies after == phase,
+        // A superseded callback cannot change the current review or its consent.
+        op == "stale" implies (after == phase and nextChecked == checked and nextFile == file
+          and nextContentsA == contentsA and nextReviewed == reviewed and nextImported == imported),
+        (choose or cancel) implies (nextReviewed == 0 and nextImported == 0 and not(nextChecked)),
+        readImport implies (if (contents == reviewed) (after == "Loaded" and nextImported == reviewed)
+          else (after == "Failed" and nextImported == 0)),
         cancel implies after == "Idle",
       },
     }
@@ -60,4 +67,9 @@ module review {
     .then(take("check")).then(take("confirm")).expect(phase == "Importing" and file == 2)
   run cancelledReviewTest = init.then(take("chooseA")).then(take("cancel")).then(take("stale"))
     .expect(phase == "Idle").then(take("chooseA")).then(take("stale")).expect(phase == "Reading")
+  run staleConsentTest = init.then(take("chooseA")).then(take("chooseB")).then(take("complete"))
+    .then(take("stale")).expect(phase == "Review" and reviewed == 3 and not(checked))
+    .then(take("confirm")).expect(phase == "Review")
+    .then(take("check")).then(take("stale")).expect(checked and reviewed == 3)
+    .then(take("confirm")).then(take("readImport")).expect(phase == "Loaded" and imported == 3)
 }
