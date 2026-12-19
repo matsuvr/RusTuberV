@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="RusTuberV 그림 설명서: VRM 아바타 불러오기, 웹캠 설정, 표정과 구도 조정, NDI 또는 Spout2로 OBS에 영상 보내기, Looking Glass 사용 방법.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="../../assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/site.css?v=5">
+  <title>사용 설명서 | RusTuberV</title>
+</head>
+<body class="manual-page">
+  <a class="skip-link" href="#main">본문으로 이동</a>
+  <header class="site-header"><div class="header-inner"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="36" height="36" alt=""><span>RusTuberV</span></a><nav aria-label="주 탐색"><a href="../../">제품 소개</a><a aria-current="page" href="../../manual/ko/">사용 설명서</a><a class="nav-download" href="../../#download">다운로드 <span aria-hidden="true">↗</span></a><a class="nav-source" href="https://github.com/matsuvr/RusTuberV/blob/main/manual/ko/README.md">GitHub에서 읽기 <span aria-hidden="true">↗</span></a></nav></div></header>
+  <div class="manual-shell section-wrap">
+    <aside class="manual-sidebar"><details class="manual-toc" open><summary>이 페이지의 내용</summary><nav aria-label="이 페이지의 내용"><a href="#시작하기">시작하기</a>
+<a href="#화면-조정">화면 조정</a>
+<a href="#표정-바꾸기">표정 바꾸기</a>
+<a href="#obs에-표시">OBS에 표시</a>
+<a href="#문제-해결">문제 해결</a>
+<a href="#looking-glass에-표시">Looking Glass에 표시</a></nav></details></aside>
+    <main id="main" class="manual-main"><div class="manual-topline"><nav class="manual-languages" aria-label="Language"><a href="../../manual/ja/" lang="ja">日本語</a>
+<a href="../../manual/en/" lang="en">English</a>
+<a href="../../manual/zh-CN/" lang="zh-CN">简体中文</a>
+<a href="../../manual/zh-TW/" lang="zh-TW">繁體中文</a>
+<a href="../../manual/ko/" lang="ko" aria-current="page">한국어</a></nav></div><article class="manual-content"><h1 id="rustuberv-사용-설명서">RusTuberV 사용 설명서</h1>
+<p><a href="../ja/">日本語</a> · <a href="../en/">English</a> · <a href="../zh-CN/">简体中文</a> · <a href="../zh-TW/">繁體中文</a> · <strong>한국어</strong></p>
+<p>웹캠으로 VRM 아바타를 움직이고 NDI와 Spout2로 OBS에 영상을 보냅니다. 이 설명서에서는 얼굴·손 추적, 표정과 구도 조정을 다룹니다.</p>
+<p><img loading="lazy" decoding="async" src="images/00-flow.png" alt="아바타 선택 → 카메라 선택 → 화면 조정 → OBS로 보내기" /></p>
+<p><strong><a href="#%EC%8B%9C%EC%9E%91%ED%95%98%EA%B8%B0">시작하기</a></strong> · <strong><a href="#%ED%99%94%EB%A9%B4-%EC%A1%B0%EC%A0%95">화면 조정</a></strong> · <strong><a href="#%ED%91%9C%EC%A0%95-%EB%B0%94%EA%BE%B8%EA%B8%B0">표정 바꾸기</a></strong> · <strong><a href="#obs%EC%97%90-%ED%91%9C%EC%8B%9C">OBS에 표시</a></strong> · <strong><a href="#%EB%AC%B8%EC%A0%9C-%ED%95%B4%EA%B2%B0">문제 해결</a></strong></p>
+<h2 id="시작하기">시작하기</h2>
+<h3 id="준비물">준비물</h3>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>준비물</th>
+<th>용도</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RusTuberV</td>
+<td>아바타 표시</td>
+</tr>
+<tr>
+<td>아바타의 <code>.vrm</code> 파일</td>
+<td>화면 속 나의 모습. VRM 0.x와 1.0 지원</td>
+</tr>
+<tr>
+<td>웹캠</td>
+<td>얼굴과 손의 움직임 촬영. 컴퓨터 내장 카메라도 사용 가능</td>
+</tr>
+</tbody>
+</table></div>
+<p>방송이나 녹화를 하려면 <a href="https://obsproject.com/">OBS Studio</a>도 준비하세요. 먼저 RusTuberV만으로 움직임을 확인해도 됩니다.</p>
+<h3 id="앱-열기">앱 열기</h3>
+<p>Windows에서는 <a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2">Microsoft Store</a>에서 <strong>RusTuberV</strong>를 설치하고 시작 메뉴에서 실행하세요.</p>
+<p>Mac 버전: Mac App Store (심사 중).</p>
+<p><a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2"><img loading="lazy" decoding="async" src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Microsoft Store" /></a></p>
+<p>스토어를 이용하기 어렵다면 <a href="https://matsuvr.booth.pm/items/8993812">BOOTH</a> 또는 <a href="https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7">GitHub Releases(이전 버전 v0.2.7)</a>에서 다운로드하세요. 직접 빌드하려면 <a href="https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md">소스 및 빌드 안내</a>를 참고하세요.</p>
+<p>카메라 접근을 요청하면 트래킹에 사용할 수 있도록 허용하세요. NDI로 영상을 보낼 때는 로컬 네트워크 접근도 허용하세요.</p>
+<p>왼쪽 아래의 <strong>한국어</strong>를 선택하면 이 설명서에 나오는 버튼 이름으로 표시됩니다.</p>
+<p><img loading="lazy" decoding="async" src="images/16-workspace.png" alt="왼쪽에서 페이지를 선택하고 가운데에서 설정하며 오른쪽에서 아바타를 확인합니다" /></p>
+<h3 id="1-아바타-선택">1. 아바타 선택</h3>
+<p>**VRM 불러오기…**를 눌러 사용할 <code>.vrm</code> 파일을 선택합니다.</p>
+<p><img loading="lazy" decoding="async" src="images/01-start.png" alt="1번 버튼으로 VRM을 선택하고 2번 목록에서 카메라를 선택합니다" /></p>
+<p>파일을 앱 창에 끌어 놓아도 선택할 수 있습니다.</p>
+<p>라이선스 확인 화면이 나오면 내용 영역을 아래로 스크롤해 이용 조건을 읽습니다. 사용하려는 용도가 조건에 맞는지 확인한 뒤 아래 체크박스를 선택하고 <strong>불러오기</strong>를 누릅니다.</p>
+<p><img loading="lazy" decoding="async" src="images/02-license.png" alt="이용 조건을 확인하고 체크박스를 선택한 뒤 불러오기를 누릅니다" /></p>
+<p>오른쪽에 아바타가 나타나고 <strong>준비 완료</strong>가 표시되면 불러오기가 끝난 것입니다.</p>
+<h3 id="2-카메라-선택">2. 카메라 선택</h3>
+<p>왼쪽의 <strong>VRM 및 카메라</strong>에서 <strong>입력 카메라</strong> 목록을 열고 사용할 카메라를 선택합니다. 표시되는 이름은 컴퓨터마다 다릅니다.</p>
+<p><img loading="lazy" decoding="async" src="images/03-camera.png" alt="입력 카메라 목록에서 연결된 웹캠을 선택합니다" /></p>
+<p>카메라를 바라보고 눈을 깜빡이거나 얼굴 방향을 바꿔 보세요. 얼굴과 손의 움직임이 아바타에 반영됩니다.</p>
+<p><strong>카메라 새로 고침</strong>으로 연결된 카메라 목록을 갱신합니다. 앱을 연 뒤 카메라를 연결했을 때도 사용합니다.</p>
+<h2 id="화면-조정">화면 조정</h2>
+<h3 id="얼굴의-정면-맞추기">얼굴의 정면 맞추기</h3>
+<p>왼쪽의 <strong>자세·카메라 조정</strong>을 열고 카메라를 정면으로 바라보며 자연스러운 표정을 짓습니다. 처음 감지한 얼굴의 방향이 자동으로 기준이 됩니다.</p>
+<p><img loading="lazy" decoding="async" src="images/04-pose.png" alt="캘리브레이션 완료 상태와 웹캠으로 팔 추적 옵션을 확인합니다" /></p>
+<p>정면을 바라보는데 아바타가 기울어진다면 <strong>중립 자세 → 다시 하기</strong>를 누릅니다. 얼굴 감지를 기다리는 동안 카메라에 얼굴을 비추세요.</p>
+<p><strong>손도 움직이려면 어깨·팔꿈치·손목·손이 모두 카메라에 보이게 하세요.</strong> <strong>웹캠으로 팔 추적</strong>을 선택합니다. 카메라 위치를 바꾼 뒤 다시 보정하려면 <strong>팔 길이 재보정</strong>을 누릅니다.</p>
+<h3 id="크기와-위치-및-방향-조정">크기와 위치 및 방향 조정</h3>
+<p>오른쪽 아바타 이미지 위에서 마우스를 조작합니다.</p>
+<p><img loading="lazy" decoding="async" src="images/05-view.png" alt="휠로 확대와 축소를 하고 오른쪽 드래그로 이동하며 왼쪽 드래그로 회전합니다" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>하고 싶은 작업</th>
+<th>조작</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>크게 또는 작게 보기</td>
+<td>마우스 휠 돌리기</td>
+</tr>
+<tr>
+<td>위·아래·왼쪽·오른쪽으로 이동</td>
+<td>오른쪽 버튼을 누른 채 드래그</td>
+</tr>
+<tr>
+<td>옆이나 비스듬한 방향에서 보기</td>
+<td>왼쪽 버튼을 누른 채 드래그</td>
+</tr>
+<tr>
+<td>처음 구도로 돌아가기</td>
+<td>자세·카메라 조정에서 아래로 스크롤 → 아바타 구도 초기화</td>
+</tr>
+</tbody>
+</table></div>
+<p><img loading="lazy" decoding="async" src="images/06-framing.png" alt="표시 및 구도에서 아바타의 좌우 반전과 구도 초기화를 선택합니다" /></p>
+<p><strong>아바타 움직임 좌우 반전</strong>을 사용하면 거울을 보는 것처럼 움직입니다. <strong>카메라 미리 보기 좌우 반전</strong>은 위치 확인용 카메라 영상만 뒤집습니다.</p>
+<h3 id="아바타를-크게-표시">아바타를 크게 표시</h3>
+<p>오른쪽 아바타 이미지를 <strong>한 번 클릭</strong>하면 설정 영역이 닫히고 아바타가 창 전체에 표시됩니다. 오른쪽 위의 파란 버튼을 누르면 설정 영역으로 돌아갑니다.</p>
+<p><img loading="lazy" decoding="async" src="images/07-fullscreen.png" alt="오른쪽 위의 파란 설정 버튼으로 설정 영역에 돌아갑니다" /></p>
+<h3 id="팔-자세-조정">팔 자세 조정</h3>
+<p>팔을 두는 자세를 조절하려면 자세·카메라 조정의 <strong>팔 자세</strong>를 사용합니다. <strong>팔 내리기</strong>는 팔을 내리는 정도를, <strong>손가락 굽힘</strong>은 손가락을 구부리는 정도를 조절합니다. 조금씩 움직이며 오른쪽 모습을 확인하세요.</p>
+<h2 id="표정-바꾸기">표정 바꾸기</h2>
+<p>왼쪽의 <strong>표정 설정</strong>을 엽니다. 각 키 옆에 해당 키로 선택할 표정이 표시됩니다.</p>
+<p><img loading="lazy" decoding="async" src="images/08-expression.png" alt="1을 누르면 할당된 웃는 표정이 됩니다. 키 옆 목록에서 표정을 바꿀 수 있습니다" /></p>
+<p><strong>RusTuberV 창을 선택한 뒤</strong> 키를 누릅니다. 숫자 키는 키보드 맨 위 줄에 있는 키를 사용하세요.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>조작</th>
+<th>결과</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>할당된 키 누르기</td>
+<td>해당 표정 선택</td>
+</tr>
+<tr>
+<td>같은 키 다시 누르기</td>
+<td>해당 표정 해제</td>
+</tr>
+<tr>
+<td>스페이스 또는 Esc 누르기</td>
+<td>표준 표정으로 돌아가기</td>
+</tr>
+</tbody>
+</table></div>
+<p>키 옆 목록을 열면 표정을 다시 고를 수 있습니다. 사용할 수 있는 표정은 아바타마다 다릅니다. 화면 예시에서는 <strong>1</strong>이 웃는 표정입니다.</p>
+<p>키 할당은 아바타별로 저장됩니다. 맨 아래로 스크롤하면 <strong>표정 해제</strong>와 <strong>기본 키 할당 복원</strong>이 있습니다.</p>
+<h3 id="아바타의-외형과-표정">아바타의 외형과 표정</h3>
+<p>머리카락, 피부색과 질감에는 VRM에 저장된 머티리얼을 사용합니다. 눈 깜빡임, 입 움직임과 키보드 표정 전환은 모델에 준비된 표정으로 표시됩니다.</p>
+<h2 id="obs에-표시">OBS에 표시</h2>
+<p><strong>영상 출력</strong>을 열어 투명 배경 아바타 영상을 전송합니다. 미리 보기에서 조정한 크기, 위치와 방향은 출력에도 반영됩니다. NDI와 로컬 출력(Windows의 Spout2 또는 Mac의 Syphon)은 각각 시작·중지할 수 있고 동시에 사용할 수도 있습니다.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>사용 상황</th>
+<th>방식</th>
+<th>OBS 준비</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>같은 Windows PC의 OBS</td>
+<td><a href="#spout2%EB%A1%9C-%EC%A0%84%EC%86%A1windows">Spout2</a></td>
+<td>OBS Spout2 plugin</td>
+</tr>
+<tr>
+<td>같은 Windows 또는 Mac 컴퓨터, 또는 같은 네트워크의 다른 컴퓨터에 있는 OBS</td>
+<td><a href="#ndi%EB%A1%9C-%EC%A0%84%EC%86%A1windowsmac">NDI</a></td>
+<td>DistroAV와 해당 NDI Runtime</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="spout2로-전송windows">Spout2로 전송（Windows）</h3>
+<ol>
+<li>OBS를 닫고 <a href="https://github.com/Off-World-Live/obs-spout2-plugin/releases">공식 배포 페이지</a>에서 OBS 버전에 맞는 OBS Spout2 plugin을 설치한 뒤 OBS를 다시 엽니다.</li>
+<li>RusTuberV에서 아바타를 불러오고 <strong>영상 출력</strong>을 엽니다.</li>
+<li><strong>Spout2 전송 시작</strong>을 누르고 <strong>RusTuberV: 전송 중</strong>을 확인합니다.</li>
+<li>OBS에서 <strong>소스 목록 → ＋ → Spout2 Capture</strong>를 추가하고 송신자로 <code>RusTuberV</code>를 선택합니다.</li>
+<li>Spout2 Capture의 <strong>Composite Mode</strong>를 <strong>Premultiplied Alpha</strong>로 설정합니다.</li>
+<li>OBS 소스 목록에서 아바타를 배경 이미지나 게임 화면보다 위에 배치합니다.</li>
+</ol>
+<p>OBS와 RusTuberV는 같은 GPU로 실행합니다. 영상 해상도는 1920×1080입니다. GPU 선택과 전송 재개 방법은 <a href="../SPOUT2.html#%ED%95%9C%EA%B5%AD%EC%96%B4">Spout2 설명서</a>를 참조하세요.</p>
+<h3 id="syphon으로-전송mac">Syphon으로 전송（Mac）</h3>
+<ol>
+<li>아바타를 불러오고 <strong>영상 출력</strong>을 엽니다.</li>
+<li><strong>Syphon 전송 시작</strong>을 누르고 <strong>RusTuberV: 전송 중</strong>을 확인합니다.</li>
+<li>같은 Mac의 Syphon 지원 앱에서 <code>RusTuberV</code> 소스를 선택합니다.</li>
+</ol>
+<p>Syphon은 1920×1080 투명 배경 영상을 보내며 NDI와 동시에 사용할 수 있습니다. <strong>Syphon 전송 중지</strong>를 누르면 전송을 마칩니다.</p>
+<h3 id="ndi로-전송windowsmac">NDI로 전송（Windows・Mac）</h3>
+<p>OBS용 <a href="https://distroav.org/download">DistroAV</a>와 해당 NDI Runtime을 설치합니다. <a href="https://github.com/DistroAV/DistroAV/wiki/1.-Installation">공식 설치 안내</a>에서 운영체제와 OBS 버전에 맞는 설치 파일을 확인하고 설치 후 OBS를 다시 여세요. <strong>NDI 소스</strong>가 이미 있다면 영상 전송으로 진행합니다.</p>
+<h4 id="1-rustuberv에서-영상-보내기">1. RusTuberV에서 영상 보내기</h4>
+<p><strong>영상 출력</strong>을 열고 <strong>NDI 전송 시작</strong>을 누릅니다. 상태가 <strong>전송 중</strong>이 되면 OBS에서 받습니다.</p>
+<p>NDI®로 투명 배경 아바타 영상을 보냅니다. 목소리는 OBS에서 마이크를 설정합니다.</p>
+<h4 id="2-obs에서-받기">2. OBS에서 받기</h4>
+<p>OBS의 <strong>소스 목록</strong>에서 **＋**를 누릅니다.</p>
+<p><img loading="lazy" decoding="async" src="images/10-obs-plus.png" alt="OBS 소스 목록 아래의 더하기 버튼을 누릅니다" /></p>
+<p><strong>NDI 소스 → 새 소스 생성</strong>을 선택합니다. 이름을 묻는 화면이 나오면 알아보기 쉬운 이름을 지정하고 진행합니다.</p>
+<p><img loading="lazy" decoding="async" src="images/11-obs-add.png" alt="NDI 소스를 선택하고 새 소스를 만듭니다" /></p>
+<p><strong>소스이름</strong> 목록에서 끝에 **(RusTuberV)**가 붙은 항목을 선택합니다. 앞부분의 컴퓨터 이름은 실행 환경에 따라 달라집니다.</p>
+<p><img loading="lazy" decoding="async" src="images/12-obs-source.png" alt="소스이름에서 RusTuberV를 선택하고 아바타가 나타나면 확인을 누릅니다" /></p>
+<p>미리 보기에 아바타가 나타나면 <strong>확인</strong>을 누릅니다. OBS에서 소스를 선택하고 빨간 테두리의 모서리를 드래그해 크기를 조절하세요. 테두리 안쪽을 드래그하면 위치를 옮길 수 있습니다.</p>
+<p>배경 이미지나 게임 화면을 겹치려면 OBS 소스 목록에서 아바타를 위에, 배경을 아래에 배치하세요.</p>
+<h3 id="방송-전-확인">방송 전 확인</h3>
+<ul>
+<li>아바타가 보이고 얼굴과 손의 움직임이 반영되는지 확인합니다.</li>
+<li>OBS에서 마이크를 설정하고 말할 때 미터가 움직이는지 확인합니다.</li>
+<li>OBS에서 짧게 녹화하고 재생해 영상과 소리를 확인합니다.</li>
+</ul>
+<p>방송 플랫폼 설정이 끝났다면 OBS에서 <strong>방송 시작</strong>을 누릅니다.</p>
+<h3 id="끝낼-때">끝낼 때</h3>
+<ol>
+<li>OBS에서 방송·녹화를 중지합니다.</li>
+<li>RusTuberV의 <strong>영상 출력</strong>에서 사용 중인 <strong>Syphon 전송 중지</strong>, <strong>Spout2 전송 중지</strong>, <strong>NDI 전송 중지</strong>를 누릅니다.</li>
+<li>RusTuberV를 닫습니다.</li>
+</ol>
+<p>NDI® is a registered trademark of Vizrt NDI AB.</p>
+<h2 id="문제-해결">문제 해결</h2>
+<h3 id="시작할-때-확인">시작할 때 확인</h3>
+<p>Windows에서는 시작 오류 대화 상자에 원인과 해당 설정 파일 또는 앱 관리 폴더의 경로가 표시됩니다.</p>
+<p><code>settings.toml</code> 또는 <code>tracking_profile.toml</code> 오류라면 표시된 파일을 백업하고 TOML 형식과 설정 버전을 확인하세요. 새 앱 버전에서 저장한 설정이라면 호환되는 앱 버전을 사용하세요. 접근 오류라면 표시된 경로의 읽기·쓰기 권한을 확인하세요. 문제를 문의할 때 앱 버전과 오류 전문을 함께 보내 주세요.</p>
+<h3 id="실행-후-문제">실행 후 문제</h3>
+<p><img loading="lazy" decoding="async" src="images/13-diagnostics.png" alt="진단의 트래킹 영역에서 얼굴 감지 상태를 확인합니다" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>확인 항목</th>
+<th>작업</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>카메라 선택</td>
+<td>연결을 확인하고 카메라 새로 고침을 누릅니다. 다른 앱이 카메라를 사용한다면 닫고 OS 카메라 권한도 확인합니다</td>
+</tr>
+<tr>
+<td>아바타 움직임</td>
+<td>VRM과 카메라를 선택합니다. 진단에서 얼굴 상태를 확인하고 카메라를 바라봅니다. 얼굴이 어둡다면 앞쪽에 조명을 둡니다</td>
+</tr>
+<tr>
+<td>얼굴 감지</td>
+<td>카메라와의 거리를 조절해 얼굴이 화면 안에 들어오게 합니다</td>
+</tr>
+<tr>
+<td>정면에서도 기울어짐</td>
+<td>자세·카메라 조정 → 중립 자세 → 다시 하기</td>
+</tr>
+<tr>
+<td>팔과 손 추적</td>
+<td>웹캠으로 팔 추적을 확인합니다. 어깨·팔꿈치·손목·손을 화면에 넣고 필요하면 팔 길이 재보정을 누릅니다</td>
+</tr>
+<tr>
+<td>아바타가 작거나 잘림</td>
+<td>휠이나 오른쪽 드래그로 조절합니다. 돌아가려면 아바타 구도 초기화를 누릅니다</td>
+</tr>
+<tr>
+<td>표정 키</td>
+<td>RusTuberV 창을 선택합니다. 열린 목록이나 파일 선택 창을 닫은 뒤 키를 누릅니다</td>
+</tr>
+<tr>
+<td>Spout2 수신</td>
+<td>OBS와 플러그인의 버전 호환성을 확인하고 두 앱을 같은 GPU로 실행한 뒤 송신자로 RusTuberV를 선택합니다</td>
+</tr>
+<tr>
+<td>Spout2 투명 배경</td>
+<td>Spout2 Capture의 Composite Mode를 Premultiplied Alpha로 설정합니다</td>
+</tr>
+<tr>
+<td>NDI 소스 추가</td>
+<td>DistroAV와 필요한 NDI Runtime을 설치하고 OBS를 다시 엽니다</td>
+</tr>
+<tr>
+<td>NDI 송신자 선택</td>
+<td>RusTuberV가 전송 중인지 확인하고 소스이름 목록을 다시 엽니다</td>
+</tr>
+<tr>
+<td>수신 수가 0으로 표시됨</td>
+<td>OBS에서 RusTuberV를 선택하고 소스를 표시합니다. 수신 수는 영상을 받는 연결의 수입니다</td>
+</tr>
+<tr>
+<td>NDI 런타임</td>
+<td>스토어에서 RusTuberV를 업데이트합니다. OBS에는 DistroAV와 해당 NDI Runtime을 설치합니다</td>
+</tr>
+<tr>
+<td>불러오기 실패</td>
+<td><code>.vrm</code> 파일인지 확인하고 다시 불러오기를 시도합니다. 다른 아바타도 확인합니다</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="자신의-카메라-영상-확인">자신의 카메라 영상 확인</h3>
+<p><strong>자세·카메라 조정</strong>에서 아래로 스크롤하고 **카메라 영상 확인…**을 누릅니다. 안내를 읽고 <strong>확인 후 영상 표시</strong>를 누르면 얼굴 위치를 볼 수 있습니다. 끝나면 <strong>카메라 영상 숨기기</strong> 또는 Esc로 숨깁니다.</p>
+<p><strong>OBS에서 앱 창이나 데스크톱을 캡처하고 있다면 이 카메라 영상도 캡처됩니다.</strong> 방송·녹화 전에 OBS 화면을 확인하세요. <a href="https://obsproject.com/kb/window-capture-sources">OBS 윈도우 캡처는 선택한 창을 캡처합니다.</a></p>
+<h2 id="looking-glass에-표시">Looking Glass에 표시</h2>
+<p>Looking Glass가 있다면 아바타를 해당 화면에도 표시할 수 있습니다.</p>
+<ol>
+<li>Looking Glass를 연결하고 Looking Glass Bridge를 실행합니다.</li>
+<li>왼쪽의 <strong>Looking Glass 출력</strong>을 엽니다.</li>
+<li>목록에서 기기를 선택하고 <strong>출력 시작</strong>을 누릅니다.</li>
+<li>끝나면 <strong>출력 중지</strong>를 누릅니다.</li>
+</ol>
+<p><img loading="lazy" decoding="async" src="images/14-looking-glass.png" alt="Looking Glass 기기를 선택하고 다시 검색과 출력 시작 및 출력 중지를 사용합니다" /></p>
+<p>연결과 Bridge 실행 상태를 확인한 뒤 <strong>다시 검색</strong>을 누르면 기기 목록을 갱신할 수 있습니다.</p>
+<hr />
+<p>화면 예시: Windows용 RusTuberV 0.1.0 및 OBS Studio 32.2.2. 아바타: AvatarSample_C(pixiv VRoid Project). 아바타는 배포처에서 구하고 해당 이용 조건에 따라 사용하세요.</p>
+<p><a href="https://github.com/matsuvr/RusTuberV/blob/main/README.ko.md">프로젝트README</a></p>
+</article><div class="manual-end"><a href="#main">맨 위로 <span aria-hidden="true">↑</span></a><a href="https://github.com/matsuvr/RusTuberV/issues">문의 및 문제 신고 <span aria-hidden="true">↗</span></a></div></main>
+  </div>
+  <footer class="site-footer section-wrap"><div class="footer-main"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="28" height="28" alt=""><span>RusTuberV</span></a><nav aria-label="GitHub"><a href="https://github.com/matsuvr/RusTuberV">GitHub</a><a href="https://github.com/matsuvr/RusTuberV/blob/main/LICENSE">MIT License</a></nav></div></footer>
+</body>
+</html>

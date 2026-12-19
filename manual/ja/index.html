@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="RusTuberVの利用マニュアルです。VRMの読み込み、Webカメラの設定、表情や画角の調整、OBSへのNDI・Spout2出力、Looking Glassの使い方までを画像付きで説明しています。">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="../../assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/site.css?v=5">
+  <title>利用マニュアル | RusTuberV</title>
+</head>
+<body class="manual-page">
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header"><div class="header-inner"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="36" height="36" alt=""><span>RusTuberV</span></a><nav aria-label="メインナビゲーション"><a href="../../">製品紹介</a><a aria-current="page" href="../../manual/ja/">マニュアル</a><a class="nav-download" href="../../#download">ダウンロード <span aria-hidden="true">↗</span></a><a class="nav-source" href="https://github.com/matsuvr/RusTuberV/blob/main/manual/ja/README.md">GitHubで読む <span aria-hidden="true">↗</span></a></nav></div></header>
+  <div class="manual-shell section-wrap">
+    <aside class="manual-sidebar"><details class="manual-toc" open><summary>このページの内容</summary><nav aria-label="このページの内容"><a href="#はじめる">はじめる</a>
+<a href="#映り方を整える">映り方を整える</a>
+<a href="#表情を変える">表情を変える</a>
+<a href="#obsに映す">OBSに映す</a>
+<a href="#困ったとき">困ったとき</a>
+<a href="#looking-glassに映す">Looking Glassに映す</a></nav></details></aside>
+    <main id="main" class="manual-main"><div class="manual-topline"><nav class="manual-languages" aria-label="Language"><a href="../../manual/ja/" lang="ja" aria-current="page">日本語</a>
+<a href="../../manual/en/" lang="en">English</a>
+<a href="../../manual/zh-CN/" lang="zh-CN">简体中文</a>
+<a href="../../manual/zh-TW/" lang="zh-TW">繁體中文</a>
+<a href="../../manual/ko/" lang="ko">한국어</a></nav></div><article class="manual-content"><h1 id="rustuberv-利用マニュアル">RusTuberV 利用マニュアル</h1>
+<p><strong>日本語</strong> · <a href="../en/">English</a> · <a href="../zh-CN/">简体中文</a> · <a href="../zh-TW/">繁體中文</a> · <a href="../ko/">한국어</a></p>
+<p>Webカメラで顔や手の動きをVRMアバターに反映し、NDI・Spout2・Syphonで配信アプリへ映像を送れます。表情や画角を調整して使います。</p>
+<p><img loading="lazy" decoding="async" src="images/00-flow.png" alt="アバターを選ぶ → カメラを選ぶ → 映り方を整える → OBSへ渡す" /></p>
+<p><strong><a href="#%E3%81%AF%E3%81%98%E3%82%81%E3%82%8B">はじめる</a></strong> · <strong><a href="#%E6%98%A0%E3%82%8A%E6%96%B9%E3%82%92%E6%95%B4%E3%81%88%E3%82%8B">映り方を整える</a></strong> · <strong><a href="#%E8%A1%A8%E6%83%85%E3%82%92%E5%A4%89%E3%81%88%E3%82%8B">表情を変える</a></strong> · <strong><a href="#obs%E3%81%AB%E6%98%A0%E3%81%99">OBSに映す</a></strong> · <strong><a href="#%E5%9B%B0%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D">困ったとき</a></strong></p>
+<h2 id="はじめる">はじめる</h2>
+<h3 id="用意するもの">用意するもの</h3>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>用意するもの</th>
+<th>使い道</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RusTuberV</td>
+<td>アバターを表示する</td>
+</tr>
+<tr>
+<td>アバターの <code>.vrm</code> ファイル</td>
+<td>自分の姿として使う。VRM 0.x・1.0に対応</td>
+</tr>
+<tr>
+<td>Webカメラ</td>
+<td>顔や手の動きを映す。パソコン内蔵のカメラでも使えます</td>
+</tr>
+</tbody>
+</table></div>
+<p>配信や録画をする場合は、<a href="https://obsproject.com/">OBS Studio</a>も用意します。まずはRusTuberVだけで動きを試せます。</p>
+<h3 id="アプリを開く">アプリを開く</h3>
+<p>Windowsでは <a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2">Microsoft Store</a> からインストールし、スタートメニューから <strong>RusTuberV</strong> を開きます。</p>
+<p>Mac版は Mac App Store（審査中） です。</p>
+<p><a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2"><img loading="lazy" decoding="async" src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Microsoft Store" /></a></p>
+<p>ストアを利用しにくい場合は、<a href="https://matsuvr.booth.pm/items/8993812">BOOTH</a>または<a href="https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7">GitHub Releasesの旧版 v0.2.7</a>から入手できます。自分でビルドする場合は、<a href="https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md">ソースとビルド手順</a>をご覧ください。</p>
+<p>カメラの使用を求められたら、トラッキングに使うために許可します。NDIで映像を送信する場合は、ローカルネットワークへのアクセスも許可してください。</p>
+<p><img loading="lazy" decoding="async" src="images/16-workspace.png" alt="左でページを選び、中央で設定し、右側でアバターを確認する" /></p>
+<h3 id="1-アバターを選ぶ">1. アバターを選ぶ</h3>
+<p><strong>「VRMを読み込む…」</strong> を押して、使いたい <code>.vrm</code> ファイルを選びます。</p>
+<p><img loading="lazy" decoding="async" src="images/01-start.png" alt="丸1の「VRMを読み込む…」でアバターを選び、丸2の欄でカメラを選ぶ" /></p>
+<p>ファイルをアプリのウインドウへドラッグしても選べます。</p>
+<p>利用条件の画面が出たら、中の欄を下へスクロールして内容を確認します。条件に合う使い方であることを確認できたら、下のチェックを入れて <strong>「読み込む」</strong> を押します。</p>
+<p><img loading="lazy" decoding="async" src="images/02-license.png" alt="アバターの利用条件を確認し、確認欄にチェックを入れて「読み込む」を押す" /></p>
+<p>右側にアバターが現れ、<strong>「準備完了」</strong> と表示されたら読み込み完了です。</p>
+<h3 id="2-カメラを選ぶ">2. カメラを選ぶ</h3>
+<p>左の <strong>「VRM・カメラ選択」</strong> で、<strong>「入力カメラ」</strong> の一覧から使うカメラを選びます。表示される名前はパソコンによって変わります。</p>
+<p><img loading="lazy" decoding="async" src="images/03-camera.png" alt="入力カメラの一覧から、接続したWebカメラを選ぶ" /></p>
+<p>カメラに顔を向けて、まばたきや顔の向きを変えてみましょう。顔や手の動きがアバターに反映されます。</p>
+<p>「カメラを再検出」で接続中のカメラを一覧に表示します。カメラを後からつないだときも使えます。</p>
+<h2 id="映り方を整える">映り方を整える</h2>
+<h3 id="顔を正面に合わせる">顔を正面に合わせる</h3>
+<p>左の <strong>「姿勢・カメラ調整」</strong> を開き、カメラの正面で自然な表情にします。最初に顔を見つけると、その向きが自動で基準になります。</p>
+<p><img loading="lazy" decoding="async" src="images/04-pose.png" alt="キャリブレーション完了の表示と、Webカメラで腕を追跡するチェック欄" /></p>
+<p>正面を向いているのにアバターが傾くときは、<strong>「中立姿勢」→「やり直す」</strong>。顔の検出を待っている間は、カメラに顔を向けます。</p>
+<p><strong>手も動かすなら、肩・肘・手首・手が映る位置へ。</strong> 「Webカメラで腕を追跡」のチェックを入れます。カメラの位置を変えたあとの校正には、「腕の長さを再校正」を押します。</p>
+<h3 id="大きさ位置向きを変える">大きさ・位置・向きを変える</h3>
+<p>右側のアバター画像の上で操作します。</p>
+<p><img loading="lazy" decoding="async" src="images/05-view.png" alt="アバター画像の上で、ホイールで拡大縮小、右ドラッグで移動、左ドラッグで回転" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>やりたいこと</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>大きく・小さくする</td>
+<td>マウスのホイールを回す</td>
+</tr>
+<tr>
+<td>上下・左右へずらす</td>
+<td>右ボタンを押しながらドラッグ</td>
+</tr>
+<tr>
+<td>横や斜めから見る</td>
+<td>左ボタンを押しながらドラッグ</td>
+</tr>
+<tr>
+<td>最初の画角に戻す</td>
+<td>「姿勢・カメラ調整」を下へスクロール →「アバターの画角をリセット」</td>
+</tr>
+</tbody>
+</table></div>
+<p><img loading="lazy" decoding="async" src="images/06-framing.png" alt="表示と構図の欄で、アバターの左右反転と画角リセットを選ぶ" /></p>
+<p>「アバターの動きを左右反転」を使うと、鏡を見ているように動きます。「カメラプレビューを左右反転」は、確認用のカメラ映像だけを反転します。</p>
+<h3 id="アバターを大きく表示する">アバターを大きく表示する</h3>
+<p>右側のアバター画像を <strong>一度クリック</strong> すると、設定欄が閉じてアバターが全面に表示されます。右上の青いボタンを押すと、設定欄に戻ります。</p>
+<p><img loading="lazy" decoding="async" src="images/07-fullscreen.png" alt="全面表示から、右上の青い設定ボタンで設定欄へ戻る" /></p>
+<h3 id="腕の姿勢を調整する">腕の姿勢を調整する</h3>
+<p>腕の置き方を調整したいときは、「姿勢・カメラ調整」の「腕の姿勢」を使います。「腕下げ」は腕を下げる量、「指の曲げ」は指を曲げる量です。少しずつ動かして右側の姿を確認します。</p>
+<h2 id="表情を変える">表情を変える</h2>
+<p>左の <strong>「表情設定」</strong> を開きます。キーの横に、そのキーで出せる表情が表示されます。</p>
+<p><img loading="lazy" decoding="async" src="images/08-expression.png" alt="キー1を押すと、割り当てられた笑顔になる。キーの右の一覧で表情を変更できる" /></p>
+<p><strong>RusTuberVのウインドウを選んでから</strong> キーを押します。</p>
+<p>数字キーは、キーボードの上段にあるものを使います。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>結果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>割り当てられたキーを押す</td>
+<td>その表情になる</td>
+</tr>
+<tr>
+<td>同じキーをもう一度押す</td>
+<td>その表情を解除する</td>
+</tr>
+<tr>
+<td>スペース、またはEscを押す</td>
+<td>標準の表情に戻る</td>
+</tr>
+</tbody>
+</table></div>
+<p>キーの横の一覧を開くと、表情を選び直せます。表情の種類はアバターごとに違います。画面の例では「1」が笑顔です。</p>
+<p>割り当てはアバターごとに保存されます。下までスクロールすると、<strong>「表情を解除」</strong> と <strong>「初期割り当てに戻す」</strong> があります。</p>
+<h3 id="アバターの見た目と表情">アバターの見た目と表情</h3>
+<p>髪や肌の色、質感にはVRMに保存されたマテリアルを使います。まばたきや口の動き、キーで切り替える表情は、モデルに用意された表情に従って表示されます。</p>
+<h2 id="obsに映す">OBSに映す</h2>
+<p>左の「映像出力」で、背景透過のアバター映像を送信します。プレビューで調整した大きさ・位置・向きが出力にも反映されます。NDIと、WindowsのSpout2またはMacのSyphonは、それぞれ開始・停止でき、同時に使えます。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>方式</th>
+<th>OBSに用意するもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同じMacの配信アプリへ送る</td>
+<td><a href="#syphon%E3%81%A7%E9%80%81%E3%82%8Bmac">Syphon</a></td>
+<td>Syphon対応アプリ</td>
+</tr>
+<tr>
+<td>同じWindows PCのOBSへ送る</td>
+<td><a href="#spout2%E3%81%A7%E9%80%81%E3%82%8Bwindows">Spout2</a></td>
+<td>OBS Spout2 plugin</td>
+</tr>
+<tr>
+<td>Windows・Macで、同じPCや同じネットワーク上のOBSへ送る</td>
+<td><a href="#ndi%E3%81%A7%E9%80%81%E3%82%8Bwindowsmac">NDI</a></td>
+<td>DistroAVと対応するNDI Runtime</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="spout2で送るwindows">Spout2で送る（Windows）</h3>
+<ol>
+<li>OBSを閉じ、<a href="https://github.com/Off-World-Live/obs-spout2-plugin/releases">公式配布ページ</a>からOBSのバージョンに対応したOBS Spout2 pluginをインストールして、OBSを開き直します。</li>
+<li>RusTuberVでアバターを読み込み、左の「映像出力」を開きます。</li>
+<li>「Spout2 送信を開始」を押し、「RusTuberV: 送信中」と表示されることを確認します。</li>
+<li>OBSの「ソース」で「＋」→「Spout2 Capture」を追加し、送信元に<code>RusTuberV</code>を選びます。</li>
+<li>Spout2 Captureの「Composite Mode」を「Premultiplied Alpha」に設定します。</li>
+<li>OBSでアバターのソースを背景画像やゲーム画面より上に並べます。</li>
+</ol>
+<p>OBSとRusTuberVは同じGPUで実行します。映像は1920×1080です。送信の再開やGPUの選択については、<a href="../SPOUT2.html">Spout2の詳しい手順</a>を参照してください。</p>
+<h3 id="syphonで送るmac">Syphonで送る（Mac）</h3>
+<ol>
+<li>RusTuberVでアバターを読み込み、左の「映像出力」を開きます。</li>
+<li>「Syphon 送信を開始」を押し、「RusTuberV: 送信中」と表示されることを確認します。</li>
+<li>同じMacのSyphon対応アプリで、受信ソースに<code>RusTuberV</code>を選びます。</li>
+</ol>
+<p>背景透過の映像を1920×1080で送信します。終了するときは「Syphon 送信を停止」を押します。NDIと同時に使えます。</p>
+<h3 id="ndiで送るwindowsmac">NDIで送る（Windows・Mac）</h3>
+<p>OBSに<a href="https://distroav.org/download">DistroAV</a>と対応するNDI Runtimeをインストールします。お使いのOS・OBSのバージョンに合うものを<a href="https://github.com/DistroAV/DistroAV/wiki/1.-Installation">公式の導入手順</a>で確認し、インストール後にOBSを開き直してください。「NDI Source」がすでにある場合は、送信の操作へ進めます。</p>
+<h4 id="1-rustubervから映像を送る">1. RusTuberVから映像を送る</h4>
+<p>左の「映像出力」を開き、「NDI送信を開始」を押します。「状態：送信中」になったらOBSで受け取ります。</p>
+<p>NDI®で背景透過のアバター映像を送信します。声はOBSでマイクを設定します。</p>
+<h4 id="2-obsで受け取る">2. OBSで受け取る</h4>
+<p>OBSの「ソース」にある「＋」を押します。</p>
+<p><img loading="lazy" decoding="async" src="images/10-obs-plus.png" alt="OBSのソース欄の下にあるプラスボタンを押す" /></p>
+<p>「NDI Source」→「新しいソースを作成」を選びます。作成名の確認が出た場合は、分かりやすい名前を付けて進めます。</p>
+<p><img loading="lazy" decoding="async" src="images/11-obs-add.png" alt="OBSでNDI Sourceを選んでから、新しいソースを作成を押す" /></p>
+<p>「Source name」の一覧で、末尾に「(RusTuberV)」と付いたものを選びます。先頭のパソコン名は環境によって変わります。</p>
+<p><img loading="lazy" decoding="async" src="images/12-obs-source.png" alt="Source nameでRusTuberVを選び、アバターが表示されたらOKを押す" /></p>
+<p>確認画面にアバターが出たら「OK」を押します。OBSでソースを選び、赤い枠の角をドラッグして大きさを整えます。枠の内側をドラッグすると位置を変えられます。</p>
+<p>背景画像やゲーム画面を重ねる場合は、OBSの「ソース」一覧でアバターを上、背景を下に並べます。</p>
+<h3 id="配信前に確認する">配信前に確認する</h3>
+<ul>
+<li>アバターが映り、顔や手の動きが反映されることを確認します。</li>
+<li>OBSでマイクを設定し、話すとメーターが動くことを確認します。</li>
+<li>OBSで短く録画して、映像と声を再生して確認します。</li>
+</ul>
+<p>配信先の設定が済んだら、OBSで「配信開始」を押します。</p>
+<h3 id="終わるとき">終わるとき</h3>
+<ol>
+<li>OBSで配信・録画を停止します。</li>
+<li>RusTuberVの「映像出力」で、使用中の「Syphon 送信を停止」「Spout2 送信を停止」「NDI送信を停止」を押します。</li>
+<li>RusTuberVを閉じます。</li>
+</ol>
+<p>NDI® is a registered trademark of Vizrt NDI AB.</p>
+<h2 id="困ったとき">困ったとき</h2>
+<h3 id="起動時の確認">起動時の確認</h3>
+<p>Windowsで起動処理が失敗すると、エラーダイアログに原因と、設定ファイルや管理用フォルダーの場所が表示されます。</p>
+<p><code>settings.toml</code>や<code>tracking_profile.toml</code>のエラーでは、表示されたファイルをバックアップし、TOMLの書式と設定のバージョンを確認してください。新しいバージョンのアプリで保存した設定には、対応するバージョンのアプリを使います。アクセス権のエラーでは、表示された場所の読み書き権限を確認してください。問い合わせにはアプリのバージョンとエラー全文を添えてください。</p>
+<h3 id="起動後の問題">起動後の問題</h3>
+<p><img loading="lazy" decoding="async" src="images/13-diagnostics.png" alt="診断画面のトラッキング欄で、顔が見つかっているかを確認できる" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>確認する項目</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>カメラの選択</td>
+<td>接続を確認して「カメラを再検出」。他のアプリがカメラを使っていたら閉じる。OSのカメラ利用許可も確認する</td>
+</tr>
+<tr>
+<td>アバターの動き</td>
+<td>VRMとカメラを選ぶ。「診断」で顔の状態を確認し、カメラに顔を向ける。顔が暗いときは照明を顔の前へ</td>
+</tr>
+<tr>
+<td>顔の検出</td>
+<td>カメラとの距離を調整し、顔が画面に収まるようにする</td>
+</tr>
+<tr>
+<td>正面の向き</td>
+<td>「姿勢・カメラ調整」→「中立姿勢」→「やり直す」</td>
+</tr>
+<tr>
+<td>腕・手の追跡</td>
+<td>「Webカメラで腕を追跡」を確認。肩・肘・手首・手を画面に入れる。必要なら「腕の長さを再校正」</td>
+</tr>
+<tr>
+<td>アバターの表示範囲</td>
+<td>ホイールや右ドラッグで調整。戻すなら「アバターの画角をリセット」</td>
+</tr>
+<tr>
+<td>表情キーの操作</td>
+<td>RusTuberVのウインドウを選ぶ。開いている一覧やファイル選択画面を閉じてから押す</td>
+</tr>
+<tr>
+<td>Spout2の受信</td>
+<td>OBS Spout2 pluginとOBSの対応バージョンを確認し、OBSとRusTuberVを同じGPUで実行する。送信元にRusTuberVを選ぶ</td>
+</tr>
+<tr>
+<td>Spout2の背景透過</td>
+<td>Spout2 CaptureのComposite ModeをPremultiplied Alphaに設定する</td>
+</tr>
+<tr>
+<td>NDIソースの追加</td>
+<td>DistroAVと必要なNDI Runtimeを入れ、OBSを開き直す</td>
+</tr>
+<tr>
+<td>NDIの送信元</td>
+<td>RusTuberVが「送信中」か確認。OBSでSource nameの一覧を開き直す</td>
+</tr>
+<tr>
+<td>NDIの受信数</td>
+<td>OBSでRusTuberVを選び、ソースを表示する。受信数は、映像を受け取っている接続の数</td>
+</tr>
+<tr>
+<td>NDIランタイム</td>
+<td>ストアでRusTuberVを更新する。OBS側にはDistroAVと対応するNDI Runtimeをインストールする</td>
+</tr>
+<tr>
+<td>VRMの読み込み</td>
+<td><code>.vrm</code> ファイルか確認し、「再読み込み」を試す。別のアバターでも確認する</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="自分のカメラ映像を確認したい">自分のカメラ映像を確認したい</h3>
+<p>「姿勢・カメラ調整」を下へスクロールし、<strong>「カメラ映像を確認…」</strong> を押します。内容を確認して「確認して映像を表示」を押すと、顔の位置を見られます。終わったら <strong>「カメラ映像を隠す」</strong>、またはEscで隠します。</p>
+<p><strong>OBSでウインドウやデスクトップを取り込んでいると、この確認映像も映ります。</strong> 配信・録画の前にOBSの画面を確認してください。<a href="https://obsproject.com/kb/window-capture-sources">OBSのウインドウキャプチャは、選んだウインドウを取り込みます。</a></p>
+<h2 id="looking-glassに映す">Looking Glassに映す</h2>
+<p>Looking Glassを持っている場合は、アバターをその画面にも表示できます。</p>
+<ol>
+<li>Looking Glassをつなぎ、Looking Glass Bridgeを起動します。</li>
+<li>左の <strong>「Looking Glass出力」</strong> を開きます。</li>
+<li>一覧から機器を選んで <strong>「出力開始」</strong> を押します。</li>
+<li>終わったら <strong>「出力停止」</strong> を押します。</li>
+</ol>
+<p><img loading="lazy" decoding="async" src="images/14-looking-glass.png" alt="Looking Glass出力の機器選択、再検出、出力開始と出力停止の場所" /></p>
+<p>機器の一覧は、接続とBridgeの起動を確認してから「再検出」で更新できます。</p>
+<hr />
+<p>画面例：Windows版RusTuberV 0.1.0、OBS Studio 32.2.2。アバター：AvatarSample_C（pixiv VRoid Project）。アバターは各配布元の利用条件を確認して用意してください。</p>
+</article><div class="manual-end"><a href="#main">ページの先頭へ <span aria-hidden="true">↑</span></a><a href="https://github.com/matsuvr/RusTuberV/issues">お問い合わせ・不具合報告 <span aria-hidden="true">↗</span></a></div></main>
+  </div>
+  <footer class="site-footer section-wrap"><div class="footer-main"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="28" height="28" alt=""><span>RusTuberV</span></a><nav aria-label="GitHub"><a href="https://github.com/matsuvr/RusTuberV">GitHub</a><a href="https://github.com/matsuvr/RusTuberV/blob/main/LICENSE">MIT License</a></nav></div></footer>
+</body>
+</html>

@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="RusTuberV图文使用手册：加载VRM虚拟形象、设置摄像头、调整表情和构图、通过NDI或Spout2向OBS输出视频，以及使用Looking Glass。">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="../../assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/site.css?v=5">
+  <title>使用手册 | RusTuberV</title>
+</head>
+<body class="manual-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="site-header"><div class="header-inner"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="36" height="36" alt=""><span>RusTuberV</span></a><nav aria-label="主导航"><a href="../../">产品介绍</a><a aria-current="page" href="../../manual/zh-CN/">使用手册</a><a class="nav-download" href="../../#download">下载 <span aria-hidden="true">↗</span></a><a class="nav-source" href="https://github.com/matsuvr/RusTuberV/blob/main/manual/zh-CN/README.md">在GitHub上阅读 <span aria-hidden="true">↗</span></a></nav></div></header>
+  <div class="manual-shell section-wrap">
+    <aside class="manual-sidebar"><details class="manual-toc" open><summary>本页内容</summary><nav aria-label="本页内容"><a href="#开始使用">开始使用</a>
+<a href="#调整画面">调整画面</a>
+<a href="#切换表情">切换表情</a>
+<a href="#在obs中显示">在OBS中显示</a>
+<a href="#遇到问题时">遇到问题时</a>
+<a href="#输出到looking-glass">输出到Looking Glass</a></nav></details></aside>
+    <main id="main" class="manual-main"><div class="manual-topline"><nav class="manual-languages" aria-label="Language"><a href="../../manual/ja/" lang="ja">日本語</a>
+<a href="../../manual/en/" lang="en">English</a>
+<a href="../../manual/zh-CN/" lang="zh-CN" aria-current="page">简体中文</a>
+<a href="../../manual/zh-TW/" lang="zh-TW">繁體中文</a>
+<a href="../../manual/ko/" lang="ko">한국어</a></nav></div><article class="manual-content"><h1 id="rustuberv-使用手册">RusTuberV 使用手册</h1>
+<p><a href="../ja/">日本語</a> · <a href="../en/">English</a> · <strong>简体中文</strong> · <a href="../zh-TW/">繁體中文</a> · <a href="../ko/">한국어</a></p>
+<p>使用摄像头驱动VRM虚拟形象，通过NDI或Spout2将视频发送到OBS。本手册介绍脸部与手部跟踪、表情和构图调整。</p>
+<p><img loading="lazy" decoding="async" src="images/00-flow.png" alt="选择虚拟形象 → 选择摄像头 → 调整画面 → 传送到OBS" /></p>
+<p><strong><a href="#%E5%BC%80%E5%A7%8B%E4%BD%BF%E7%94%A8">开始使用</a></strong> · <strong><a href="#%E8%B0%83%E6%95%B4%E7%94%BB%E9%9D%A2">调整画面</a></strong> · <strong><a href="#%E5%88%87%E6%8D%A2%E8%A1%A8%E6%83%85">切换表情</a></strong> · <strong><a href="#%E5%9C%A8obs%E4%B8%AD%E6%98%BE%E7%A4%BA">在OBS中显示</a></strong> · <strong><a href="#%E9%81%87%E5%88%B0%E9%97%AE%E9%A2%98%E6%97%B6">遇到问题时</a></strong></p>
+<h2 id="开始使用">开始使用</h2>
+<h3 id="准备这些东西">准备这些东西</h3>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>需要准备</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RusTuberV</td>
+<td>显示虚拟形象</td>
+</tr>
+<tr>
+<td>虚拟形象的 <code>.vrm</code> 文件</td>
+<td>作为你在画面中的角色。支持 VRM 0.x 和 1.0</td>
+</tr>
+<tr>
+<td>摄像头</td>
+<td>拍摄脸部和双手。电脑内置摄像头也可以</td>
+</tr>
+</tbody>
+</table></div>
+<p>如果要直播或录制，请同时准备 <a href="https://obsproject.com/">OBS Studio</a>。可以先只用 RusTuberV 试试动作。</p>
+<h3 id="打开应用">打开应用</h3>
+<p>在 Windows 上，从 <a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2">Microsoft Store</a> 安装 <strong>RusTuberV</strong>，然后从开始菜单启动。</p>
+<p>Mac 版：Mac App Store（审核中）。</p>
+<p><a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2"><img loading="lazy" decoding="async" src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Microsoft Store" /></a></p>
+<p>如果不方便使用应用商店，可前往 <a href="https://matsuvr.booth.pm/items/8993812">BOOTH</a> 或 <a href="https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7">GitHub Releases（旧版 v0.2.7）</a> 下载。若要自行编译，请参阅<a href="https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md">源码与构建说明</a>。</p>
+<p>收到提示时，请允许访问摄像头以跟踪动作。如果使用 NDI 发送视频，还需允许访问本地网络。</p>
+<p>点击左下角的 <strong>“简体中文”</strong>，即可使用本手册中的界面文字。</p>
+<p><img loading="lazy" decoding="async" src="images/16-workspace.png" alt="在左侧选择页面，在中间操作设置，在右侧查看虚拟形象" /></p>
+<h3 id="1-选择虚拟形象">1. 选择虚拟形象</h3>
+<p>点击 <strong>“选择VRM…”</strong>，选择想使用的 <code>.vrm</code> 文件。</p>
+<p><img loading="lazy" decoding="async" src="images/01-start.png" alt="通过位置1选择VRM文件，通过位置2选择摄像头" /></p>
+<p>也可以把文件直接拖入应用窗口。</p>
+<p>出现许可确认画面后，在内容栏内向下滚动并阅读使用条件。确认你的用途符合条件后，勾选底部的确认框，再点击 <strong>“导入”</strong>。</p>
+<p><img loading="lazy" decoding="async" src="images/02-license.png" alt="查看使用条件，勾选确认框，然后点击导入" /></p>
+<p>虚拟形象会出现在右侧。显示 <strong>“就绪”</strong> 后，加载就完成了。</p>
+<h3 id="2-选择摄像头">2. 选择摄像头</h3>
+<p>打开左侧的 <strong>“VRM与摄像头”</strong>，从 <strong>“输入摄像头”</strong> 列表中选择要使用的摄像头。不同电脑上显示的名称可能不同。</p>
+<p><img loading="lazy" decoding="async" src="images/03-camera.png" alt="从输入摄像头列表中选择已连接的摄像头" /></p>
+<p>面对摄像头，试着眨眼或转动头部。脸部和手部动作会反映到虚拟形象上。</p>
+<p>点击“重新检测摄像头”可更新已连接的摄像头列表。 在启动后才连接摄像头时，也可以使用它。</p>
+<h2 id="调整画面">调整画面</h2>
+<h3 id="对准正面">对准正面</h3>
+<p>打开左侧的 <strong>“姿势与摄像头调整”</strong>，面对摄像头并保持自然表情。首次检测到脸部后，会自动将该朝向设为基准。</p>
+<p><img loading="lazy" decoding="async" src="images/04-pose.png" alt="查看校准完成状态，并勾选使用网络摄像头跟踪手臂" /></p>
+<p>如果你面向正面时虚拟形象却倾斜，请选择 <strong>“自然姿势”→“重新校准”</strong>。等待检测脸部期间，请保持脸部在镜头内。</p>
+<p><strong>想让双手也动起来，请让肩、肘、手腕和双手都入镜。</strong> 勾选 <strong>“使用网络摄像头跟踪手臂”</strong>。移动摄像头后，使用以下操作重新校准：点击 <strong>“重新校准手臂长度”</strong>。</p>
+<h3 id="调整大小位置和角度">调整大小、位置和角度</h3>
+<p>在右侧虚拟形象的图片上操作鼠标。</p>
+<p><img loading="lazy" decoding="async" src="images/05-view.png" alt="滚轮调整大小，右键拖动调整位置，左键拖动调整角度" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>想做什么</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>放大或缩小</td>
+<td>转动鼠标滚轮</td>
+</tr>
+<tr>
+<td>上下左右移动</td>
+<td>按住鼠标右键拖动</td>
+</tr>
+<tr>
+<td>从侧面或斜角查看</td>
+<td>按住鼠标左键拖动</td>
+</tr>
+<tr>
+<td>恢复初始构图</td>
+<td>在姿势与摄像头调整中向下滚动，点击重置虚拟形象构图</td>
+</tr>
+</tbody>
+</table></div>
+<p><img loading="lazy" decoding="async" src="images/06-framing.png" alt="在显示与构图中镜像虚拟形象动作或重置构图" /></p>
+<p><strong>“镜像虚拟形象动作”</strong> 会让虚拟形象像照镜子一样运动。<strong>“镜像摄像头预览”</strong> 只反转用来确认位置的摄像头画面。</p>
+<h3 id="放大虚拟形象显示区域">放大虚拟形象显示区域</h3>
+<p>在右侧虚拟形象图片上 <strong>单击一次</strong>，设置栏会收起，虚拟形象占满窗口。点击右上角的蓝色按钮，就能返回设置栏。</p>
+<p><img loading="lazy" decoding="async" src="images/07-fullscreen.png" alt="点击右上角的蓝色设置按钮返回设置栏" /></p>
+<h3 id="调整手臂姿势">调整手臂姿势</h3>
+<p>想调整手臂放置姿势时，使用“姿势与摄像头调整”中的 <strong>“手臂姿势”</strong>。“手臂下垂”控制手臂放下的程度，“手指弯曲”控制手指弯曲的程度。每次稍微移动滑块，并查看右侧的形象。</p>
+<h2 id="切换表情">切换表情</h2>
+<p>打开左侧的 <strong>“表情设置”</strong>。每个按键旁边会显示它对应的表情。</p>
+<p><img loading="lazy" decoding="async" src="images/08-expression.png" alt="按1切换为已绑定的笑脸，通过按键旁边的列表修改表情" /></p>
+<p><strong>先选中 RusTuberV 窗口，再按键。</strong> 数字键请使用键盘最上面一排的按键。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>按已绑定的按键</td>
+<td>切换到对应表情</td>
+</tr>
+<tr>
+<td>再按一次同一个按键</td>
+<td>解除该表情</td>
+</tr>
+<tr>
+<td>按空格或Esc</td>
+<td>返回标准表情</td>
+</tr>
+</tbody>
+</table></div>
+<p>打开按键旁的列表，可以重新选择表情。可用表情因虚拟形象而异。图中的 <strong>“1”</strong> 对应笑脸。</p>
+<p>按键绑定会按虚拟形象分别保存。滚动到底部，可以找到 <strong>“取消表情”</strong> 和 <strong>“恢复默认绑定”</strong>。</p>
+<h3 id="虚拟形象的外观与表情">虚拟形象的外观与表情</h3>
+<p>头发、肤色和质感使用VRM中保存的材质。眨眼、嘴部动作和按键切换使用模型中准备的表情。</p>
+<h2 id="在obs中显示">在OBS中显示</h2>
+<p>打开“视频输出”，发送透明背景的虚拟形象视频。预览中调整的大小、位置和角度会反映到输出中。NDI与本地输出（Windows上的Spout2或Mac上的Syphon）各有开始和停止按钮，也可以同时使用。</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>使用场景</th>
+<th>方式</th>
+<th>OBS准备</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同一台Windows电脑上的OBS</td>
+<td><a href="#%E9%80%9A%E8%BF%87spout2%E5%8F%91%E9%80%81windows">Spout2</a></td>
+<td>OBS Spout2 plugin</td>
+</tr>
+<tr>
+<td>同一台Windows或Mac电脑，或同一网络中另一台电脑上的OBS</td>
+<td><a href="#%E9%80%9A%E8%BF%87ndi%E5%8F%91%E9%80%81windowsmac">NDI</a></td>
+<td>DistroAV及其所需的NDI Runtime</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="通过spout2发送windows">通过Spout2发送（Windows）</h3>
+<ol>
+<li>关闭OBS，从<a href="https://github.com/Off-World-Live/obs-spout2-plugin/releases">官方发行页面</a>安装与OBS版本对应的OBS Spout2 plugin，再打开OBS。</li>
+<li>在RusTuberV中加载虚拟形象，打开“视频输出”。</li>
+<li>点击“Spout2 开始发送”，确认显示“RusTuberV: 发送中”。</li>
+<li>在OBS中选择“源”→“＋”→“Spout2 Capture”，将发送源设为<code>RusTuberV</code>。</li>
+<li>将Spout2 Capture的“Composite Mode”设为“Premultiplied Alpha”。</li>
+<li>在OBS源列表中，将虚拟形象放在背景图片或游戏画面上方。</li>
+</ol>
+<p>OBS和RusTuberV应使用同一块GPU运行。视频分辨率为1920×1080。<a href="../SPOUT2.html#%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87">Spout2手册</a>介绍了GPU选择和恢复发送的操作。</p>
+<h3 id="使用syphon发送mac">使用Syphon发送（Mac）</h3>
+<ol>
+<li>加载虚拟形象，打开“视频输出”。</li>
+<li>点击“Syphon 开始发送”，确认显示“RusTuberV: 发送中”。</li>
+<li>在同一台Mac的Syphon兼容应用中选择<code>RusTuberV</code>源。</li>
+</ol>
+<p>Syphon以1920×1080发送透明背景视频，可与NDI同时使用。点击“Syphon 停止发送”结束。</p>
+<h3 id="通过ndi发送windowsmac">通过NDI发送（Windows・Mac）</h3>
+<p>为OBS安装<a href="https://distroav.org/download">DistroAV</a>及其所需的NDI Runtime。按照<a href="https://github.com/DistroAV/DistroAV/wiki/1.-Installation">官方安装说明</a>选择适合操作系统和OBS版本的安装包，再重新打开OBS。如果已有“NDI 来源”，可直接开始发送。</p>
+<h4 id="1-从rustuberv发送视频">1. 从RusTuberV发送视频</h4>
+<p>打开“视频输出”，点击“开始NDI发送”。状态显示“发送中”后，在OBS中接收。</p>
+<p>NDI®发送透明背景的虚拟形象视频。声音通过OBS的麦克风设置输入。</p>
+<h4 id="2-在obs中接收">2. 在OBS中接收</h4>
+<p>点击OBS“源”栏的“＋”。</p>
+<p><img loading="lazy" decoding="async" src="images/10-obs-plus.png" alt="点击OBS源栏底部的加号" /></p>
+<p>选择“NDI 来源”→“创建新源”。如果出现名称输入框，取一个容易辨认的名称后继续。</p>
+<p><img loading="lazy" decoding="async" src="images/11-obs-add.png" alt="选择NDI 来源并创建新来源" /></p>
+<p>在“来源名称”列表中选择名称末尾带有“(RusTuberV)”的项目。前面的电脑名称取决于运行环境。</p>
+<p><img loading="lazy" decoding="async" src="images/12-obs-source.png" alt="在来源名称中选择RusTuberV，出现虚拟形象后点击确定" /></p>
+<p>预览中出现虚拟形象后，点击“确定”。在OBS中选中该来源，拖动红色边框的角来调整大小；拖动框内区域可调整位置。</p>
+<p>要叠加背景图片或游戏画面，请在OBS源列表中把虚拟形象放在上面、背景放在下面。</p>
+<h3 id="直播前检查">直播前检查</h3>
+<ul>
+<li>确认虚拟形象已显示，脸部和双手动作能够反映到画面中。</li>
+<li>在OBS中设置麦克风，确认说话时音量条会移动。</li>
+<li>在OBS中录制一小段视频，播放确认画面和声音。</li>
+</ul>
+<p>设置好直播平台后，在OBS中点击“开始直播”。</p>
+<h3 id="结束时">结束时</h3>
+<ol>
+<li>在OBS中停止直播或录制。</li>
+<li>打开RusTuberV的“视频输出”，对正在使用的方式点击“Syphon 停止发送”、“Spout2 停止发送”或“停止NDI发送”。</li>
+<li>关闭RusTuberV。</li>
+</ol>
+<p>NDI® is a registered trademark of Vizrt NDI AB.</p>
+<h2 id="遇到问题时">遇到问题时</h2>
+<h3 id="启动时的检查">启动时的检查</h3>
+<p>在 Windows 上，启动错误对话框会显示原因，以及相关配置文件或应用管理文件夹的路径。</p>
+<p>如果错误涉及 <code>settings.toml</code> 或 <code>tracking_profile.toml</code>，请备份所显示的文件，并检查TOML格式和配置版本。如果配置由较新版本的应用保存，请使用兼容的应用版本。访问失败时，请检查所示路径的读写权限。反馈问题时，请附上应用版本及完整错误文本。</p>
+<h3 id="启动后的问题">启动后的问题</h3>
+<p><img loading="lazy" decoding="async" src="images/13-diagnostics.png" alt="在诊断的跟踪栏中查看是否检测到脸部" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>检查项目</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>摄像头选择</td>
+<td>检查连接后点击重新检测摄像头。关闭其他正在使用摄像头的应用，并检查操作系统的摄像头权限</td>
+</tr>
+<tr>
+<td>虚拟形象动作</td>
+<td>选择VRM和摄像头。在诊断中查看脸部状态并面对摄像头。脸部太暗时，把灯放在脸的前方</td>
+</tr>
+<tr>
+<td>脸部检测</td>
+<td>调整与摄像头的距离，让脸完整入镜</td>
+</tr>
+<tr>
+<td>面向正面时仍然倾斜</td>
+<td>使用姿势与摄像头调整 → 自然姿势 → 重新校准</td>
+</tr>
+<tr>
+<td>手臂与双手跟踪</td>
+<td>检查使用网络摄像头跟踪手臂。让肩、肘、手腕和双手入镜。需要时重新校准手臂长度</td>
+</tr>
+<tr>
+<td>虚拟形象太小或被裁切</td>
+<td>使用滚轮或右键拖动调整。需要还原时点击重置虚拟形象构图</td>
+</tr>
+<tr>
+<td>表情按键</td>
+<td>先选中RusTuberV窗口。关闭展开的列表或文件选择窗口后再按键</td>
+</tr>
+<tr>
+<td>Spout2接收</td>
+<td>确认插件与OBS版本对应，让OBS和RusTuberV使用同一块GPU，并将发送源设为RusTuberV</td>
+</tr>
+<tr>
+<td>Spout2透明背景</td>
+<td>将Spout2 Capture的Composite Mode设为Premultiplied Alpha</td>
+</tr>
+<tr>
+<td>添加NDI来源</td>
+<td>安装DistroAV及所需的NDI Runtime，然后重新打开OBS</td>
+</tr>
+<tr>
+<td>NDI发送源</td>
+<td>确认RusTuberV显示发送中，然后重新展开来源名称列表</td>
+</tr>
+<tr>
+<td>显示接收端数量为0</td>
+<td>在OBS中选择RusTuberV并显示该来源。接收端数量表示正在接收视频的连接数</td>
+</tr>
+<tr>
+<td>NDI运行库</td>
+<td>在应用商店中更新 RusTuberV。请为 OBS 安装 DistroAV 和所需的 NDI Runtime</td>
+</tr>
+<tr>
+<td>加载失败</td>
+<td>确认文件是<code>.vrm</code>，再尝试重新加载。也可以用另一个虚拟形象测试</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="查看自己的摄像头画面">查看自己的摄像头画面</h3>
+<p>在 <strong>“姿势与摄像头调整”</strong> 中向下滚动，点击 <strong>“查看摄像头影像…”</strong>。阅读提示后，点击 <strong>“确认并显示影像”</strong>，即可查看脸部的位置。结束后点击 <strong>“隐藏摄像头影像”</strong>，或按 Esc 隐藏。</p>
+<p><strong>如果OBS正在捕获应用窗口或整个桌面，这段摄像头画面也会被捕获。</strong> 直播或录制前，请确认 OBS 中的画面。<a href="https://obsproject.com/kb/window-capture-sources">OBS窗口捕获会捕获所选窗口。</a></p>
+<h2 id="输出到looking-glass">输出到Looking Glass</h2>
+<p>如果你有 Looking Glass，也可以把虚拟形象显示到该设备上。</p>
+<ol>
+<li>连接 Looking Glass，并启动 Looking Glass Bridge。</li>
+<li>打开左侧的 <strong>“Looking Glass输出”</strong>。</li>
+<li>从列表中选择设备，点击 <strong>“开始输出”</strong>。</li>
+<li>结束后点击 <strong>“停止输出”</strong>。</li>
+</ol>
+<p><img loading="lazy" decoding="async" src="images/14-looking-glass.png" alt="选择Looking Glass设备，使用重新检测、开始输出和停止输出" /></p>
+<p>检查设备连接和Bridge运行状态后，点击“重新检测”可更新设备列表。</p>
+<hr />
+<p>画面示例：Windows版RusTuberV 0.1.0、OBS Studio 32.2.2。虚拟形象：AvatarSample_C（pixiv VRoid Project）。请从虚拟形象的发布方获取文件，并遵守其使用条件。</p>
+<p><a href="https://github.com/matsuvr/RusTuberV/blob/main/README.zh-CN.md">项目README</a></p>
+</article><div class="manual-end"><a href="#main">返回顶部 <span aria-hidden="true">↑</span></a><a href="https://github.com/matsuvr/RusTuberV/issues">咨询与问题反馈 <span aria-hidden="true">↗</span></a></div></main>
+  </div>
+  <footer class="site-footer section-wrap"><div class="footer-main"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="28" height="28" alt=""><span>RusTuberV</span></a><nav aria-label="GitHub"><a href="https://github.com/matsuvr/RusTuberV">GitHub</a><a href="https://github.com/matsuvr/RusTuberV/blob/main/LICENSE">MIT License</a></nav></div></footer>
+</body>
+</html>

@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The illustrated RusTuberV user guide: load a VRM avatar, set up a webcam, adjust expressions and framing, send video to OBS with NDI or Spout2, and use Looking Glass.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="../../assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../assets/site.css?v=5">
+  <title>User guide | RusTuberV</title>
+</head>
+<body class="manual-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header"><div class="header-inner"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="36" height="36" alt=""><span>RusTuberV</span></a><nav aria-label="Main navigation"><a href="../../">Product</a><a aria-current="page" href="../../manual/en/">User guide</a><a class="nav-download" href="../../#download">Download <span aria-hidden="true">↗</span></a><a class="nav-source" href="https://github.com/matsuvr/RusTuberV/blob/main/manual/en/README.md">Read on GitHub <span aria-hidden="true">↗</span></a></nav></div></header>
+  <div class="manual-shell section-wrap">
+    <aside class="manual-sidebar"><details class="manual-toc" open><summary>On this page</summary><nav aria-label="On this page"><a href="#get-started">Get started</a>
+<a href="#adjust-the-view">Adjust the view</a>
+<a href="#change-expressions">Change expressions</a>
+<a href="#show-your-avatar-in-obs">Show your avatar in OBS</a>
+<a href="#troubleshooting">Troubleshooting</a>
+<a href="#show-the-avatar-on-looking-glass">Show the avatar on Looking Glass</a></nav></details></aside>
+    <main id="main" class="manual-main"><div class="manual-topline"><nav class="manual-languages" aria-label="Language"><a href="../../manual/ja/" lang="ja">日本語</a>
+<a href="../../manual/en/" lang="en" aria-current="page">English</a>
+<a href="../../manual/zh-CN/" lang="zh-CN">简体中文</a>
+<a href="../../manual/zh-TW/" lang="zh-TW">繁體中文</a>
+<a href="../../manual/ko/" lang="ko">한국어</a></nav></div><article class="manual-content"><h1 id="rustuberv-user-guide">RusTuberV User Guide</h1>
+<p><a href="../ja/">日本語</a> · <strong>English</strong> · <a href="../zh-CN/">简体中文</a> · <a href="../zh-TW/">繁體中文</a> · <a href="../ko/">한국어</a></p>
+<p>Animate a VRM avatar with your webcam and send it to OBS through NDI, Spout2, or Syphon. This guide covers face and hand tracking, expressions, and framing.</p>
+<p><img loading="lazy" decoding="async" src="images/00-flow.png" alt="Choose an avatar → Select a camera → Adjust the view → Send to OBS" /></p>
+<p><strong><a href="#get-started">Get started</a></strong> · <strong><a href="#adjust-the-view">Adjust the view</a></strong> · <strong><a href="#change-expressions">Change expressions</a></strong> · <strong><a href="#show-your-avatar-in-obs">Show your avatar in OBS</a></strong> · <strong><a href="#troubleshooting">Troubleshooting</a></strong></p>
+<h2 id="get-started">Get started</h2>
+<h3 id="what-you-need">What you need</h3>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RusTuberV</td>
+<td>Displays your avatar</td>
+</tr>
+<tr>
+<td>An avatar <code>.vrm</code> file</td>
+<td>Your on-screen character. VRM 0.x and 1.0 are supported</td>
+</tr>
+<tr>
+<td>A webcam</td>
+<td>Captures your face and hands. A built-in camera works too</td>
+</tr>
+</tbody>
+</table></div>
+<p>For streaming or recording, install <a href="https://obsproject.com/">OBS Studio</a> as well. You can try the avatar's movements in RusTuberV first.</p>
+<h3 id="open-the-application">Open the application</h3>
+<p>On Windows, install <strong>RusTuberV</strong> from the <a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2">Microsoft Store</a> and open it from the Start menu.</p>
+<p>The Mac version is still under review for the Mac App Store.</p>
+<p><a href="https://apps.microsoft.com/detail/9n5j9m6fr7g2"><img loading="lazy" decoding="async" src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Microsoft Store" /></a></p>
+<p>If you can’t use the stores, get RusTuberV from <a href="https://matsuvr.booth.pm/items/8993812">BOOTH</a> or <a href="https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7">GitHub Releases (older version v0.2.7)</a>. To build it yourself, see the <a href="https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md">source and build instructions</a>.</p>
+<p>Allow camera access for tracking when prompted. If you use NDI, allow local network access to send avatar video.</p>
+<p>Select <strong>ENGLISH</strong> in the language buttons at the bottom left to use the labels shown in this guide.</p>
+<p><img loading="lazy" decoding="async" src="images/16-workspace.png" alt="Choose a page on the left, use the controls in the middle, and view the avatar on the right" /></p>
+<h3 id="1-choose-an-avatar">1. Choose an avatar</h3>
+<p>Click <strong>Choose VRM…</strong> and select the <code>.vrm</code> file you want to use.</p>
+<p><img loading="lazy" decoding="async" src="images/01-start.png" alt="Use button 1 to choose a VRM file and field 2 to select a camera" /></p>
+<p>You can also drag the file into the app window.</p>
+<p>When the license screen appears, scroll through its contents and review the usage terms. If your intended use is permitted, tick the checkbox at the bottom and click <strong>Import</strong>.</p>
+<p><img loading="lazy" decoding="async" src="images/02-license.png" alt="Review the avatar's usage terms, tick the confirmation box, and click Import" /></p>
+<p>The avatar appears on the right. When the status reads <strong>Ready</strong>, loading is complete.</p>
+<h3 id="2-select-a-camera">2. Select a camera</h3>
+<p>Open <strong>VRM &amp; camera</strong> on the left and choose your webcam from <strong>Input camera</strong>. Camera names vary between computers.</p>
+<p><img loading="lazy" decoding="async" src="images/03-camera.png" alt="Select the connected webcam from the Input camera list" /></p>
+<p>Face the camera and try blinking or turning your head. The avatar can move while the actual camera preview remains hidden.</p>
+<p><strong>If your camera is missing, click Refresh cameras.</strong> Use this after plugging in a camera too.</p>
+<h2 id="adjust-the-view">Adjust the view</h2>
+<h3 id="face-the-camera">Face the camera</h3>
+<p>Open <strong>Pose &amp; camera</strong> on the left and face the camera with a relaxed expression. The first detected face automatically sets the reference direction.</p>
+<p><img loading="lazy" decoding="async" src="images/04-pose.png" alt="Check the calibrated status and the Track arms from the webcam option" /></p>
+<p>If your avatar tilts while you face forward, use <strong>Neutral pose → Redo</strong>. Keep your face in view while the app waits to detect it.</p>
+<p><strong>To move your hands, keep your shoulders, elbows, wrists, and hands in frame.</strong> Tick <strong>Track arms from the webcam</strong>. To recalibrate after moving the camera, click <strong>Recalibrate arm length</strong>.</p>
+<h3 id="change-size-position-and-angle">Change size, position, and angle</h3>
+<p>Use your mouse over the avatar image on the right.</p>
+<p><img loading="lazy" decoding="async" src="images/05-view.png" alt="Use the wheel to zoom, right-drag to move, and left-drag to rotate" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>What you want</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Make the avatar larger or smaller</td>
+<td>Turn the mouse wheel</td>
+</tr>
+<tr>
+<td>Move it up, down, left, or right</td>
+<td>Hold the right mouse button and drag</td>
+</tr>
+<tr>
+<td>View it from the side or at an angle</td>
+<td>Hold the left mouse button and drag</td>
+</tr>
+<tr>
+<td>Restore the original framing</td>
+<td>Scroll down in Pose &amp; camera and click Reset avatar framing</td>
+</tr>
+</tbody>
+</table></div>
+<p><img loading="lazy" decoding="async" src="images/06-framing.png" alt="Use Display and framing to mirror avatar motion or reset framing" /></p>
+<p><strong>Mirror avatar motion</strong> makes the avatar move as though you were looking in a mirror. <strong>Mirror camera preview</strong> only flips the camera image used for checking your position.</p>
+<h3 id="show-the-avatar-across-the-window">Show the avatar across the window</h3>
+<p><strong>Click once</strong> on the avatar image to hide the settings and expand the avatar view. Click the blue button at the top right to return to the settings.</p>
+<p><img loading="lazy" decoding="async" src="images/07-fullscreen.png" alt="Use the blue settings button at the top right to leave the expanded avatar view" /></p>
+<h3 id="adjust-the-resting-arm-pose">Adjust the resting arm pose</h3>
+<p>To adjust resting arm positions, use <strong>Arm pose</strong> in <strong>Pose &amp; camera</strong>. <strong>Arm drop</strong> controls how far the arms are lowered and <strong>Finger curl</strong> controls finger bending. Move the sliders a little at a time and check the avatar on the right.</p>
+<h2 id="change-expressions">Change expressions</h2>
+<p>Open <strong>Expressions</strong> on the left. Each key has its assigned expression shown beside it.</p>
+<p><img loading="lazy" decoding="async" src="images/08-expression.png" alt="Press 1 for the assigned smile; the list beside the key changes the assignment" /></p>
+<p><strong>Select the RusTuberV window before pressing a key.</strong> Use the number keys on the top row of the keyboard.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Press an assigned key</td>
+<td>Select that expression</td>
+</tr>
+<tr>
+<td>Press the same key again</td>
+<td>Clear that expression</td>
+</tr>
+<tr>
+<td>Press Space or Esc</td>
+<td>Return to the standard expression</td>
+</tr>
+</tbody>
+</table></div>
+<p>Open the list beside a key to change its expression. Available expressions depend on the avatar. In this example, <strong>1</strong> selects a smile.</p>
+<p>Bindings are saved for each avatar. Scroll to the bottom for <strong>Clear Expression</strong> and <strong>Restore Default Bindings</strong>.</p>
+<h3 id="avatar-appearance-and-expressions">Avatar appearance and expressions</h3>
+<p>Hair, skin colors, and surface appearance use the materials stored in the VRM. Blinks, mouth movements, and keyboard expressions use the expressions provided by the model.</p>
+<h2 id="show-your-avatar-in-obs">Show your avatar in OBS</h2>
+<p>Open <strong>Video output</strong> to send transparent avatar video. The size, position, and angle set in the preview apply to the output. NDI and the local output (Spout2 on Windows or Syphon on Mac) have separate start and stop controls and can run together.</p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Use</th>
+<th>Transport</th>
+<th>OBS setup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OBS on the same Windows PC</td>
+<td><a href="#send-with-spout2-windows">Spout2</a></td>
+<td>OBS Spout2 plugin</td>
+</tr>
+<tr>
+<td>OBS on the same Windows or Mac computer, or another computer on the same network</td>
+<td><a href="#send-with-ndi-windows-and-mac">NDI</a></td>
+<td>DistroAV and its required NDI Runtime</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="send-with-spout2-windows">Send with Spout2 (Windows)</h3>
+<ol>
+<li>Close OBS, install OBS Spout2 plugin for your OBS version from the <a href="https://github.com/Off-World-Live/obs-spout2-plugin/releases">official releases</a>, and reopen OBS.</li>
+<li>Load an avatar in RusTuberV and open <strong>Video output</strong>.</li>
+<li>Click <strong>Spout2 Start</strong> and check that the status reads <strong>RusTuberV: Sending</strong>.</li>
+<li>In OBS, add <strong>Sources → + → Spout2 Capture</strong> and select <code>RusTuberV</code> as the sender.</li>
+<li>Set Spout2 Capture's <strong>Composite Mode</strong> to <strong>Premultiplied Alpha</strong>.</li>
+<li>Place the avatar source above background images or game capture in OBS.</li>
+</ol>
+<p>Run OBS and RusTuberV on the same GPU. Video is 1920×1080. The <a href="../SPOUT2.html#english">Spout2 guide</a> covers GPU selection and resuming transmission.</p>
+<h3 id="send-with-syphon-mac">Send with Syphon (Mac)</h3>
+<ol>
+<li>Load an avatar and open <strong>Video output</strong>.</li>
+<li>Click <strong>Syphon Start</strong> and wait for <strong>RusTuberV: Sending</strong>.</li>
+<li>Select <code>RusTuberV</code> in a Syphon-compatible application on the same Mac.</li>
+</ol>
+<p>Syphon sends transparent video at 1920×1080 and can run alongside NDI. Click <strong>Syphon Stop</strong> to stop sending.</p>
+<h3 id="send-with-ndi-windows-and-mac">Send with NDI (Windows and Mac)</h3>
+<p>Install <a href="https://distroav.org/download">DistroAV</a> and its required NDI Runtime in OBS. Follow the <a href="https://github.com/DistroAV/DistroAV/wiki/1.-Installation">official installation instructions</a> for your OS and OBS version, then reopen OBS. If <strong>NDI Source</strong> is already available, continue to sending video.</p>
+<h4 id="1-send-video-from-rustuberv">1. Send video from RusTuberV</h4>
+<p>Open <strong>Video output</strong> and click <strong>Start NDI</strong>. Once the status reads <strong>Sending</strong>, receive the video in OBS.</p>
+<p>NDI® sends transparent avatar video. Set up your microphone in OBS for your voice.</p>
+<h4 id="2-receive-it-in-obs">2. Receive it in OBS</h4>
+<p>Click <strong>+</strong> in the OBS <strong>Sources</strong> panel.</p>
+<p><img loading="lazy" decoding="async" src="images/10-obs-plus.png" alt="Click the plus button at the bottom of the Sources panel" /></p>
+<p>Choose <strong>NDI Source → Add a new NDI Source</strong>. If prompted for a name, enter one you will recognize and continue.</p>
+<p><img loading="lazy" decoding="async" src="images/11-obs-add.png" alt="Select NDI Source and create a new source" /></p>
+<p>In <strong>Source name</strong>, select the entry ending with <strong>(RusTuberV)</strong>. The computer name at the beginning varies.</p>
+<p><img loading="lazy" decoding="async" src="images/12-obs-source.png" alt="Select RusTuberV in Source name and click OK once the avatar appears" /></p>
+<p>When the avatar appears in the preview, click <strong>OK</strong>. Select the source in OBS and drag the corners of the red frame to resize it. Drag inside the frame to move it.</p>
+<p>To add a background image or game capture, place the avatar above the background in the OBS Sources list.</p>
+<h3 id="before-going-live">Before going live</h3>
+<ul>
+<li>Check that the avatar is visible and responds to your face and hands.</li>
+<li>Set up your microphone in OBS and check that its meter moves when you talk.</li>
+<li>Make a short recording in OBS and play it back to check the picture and sound.</li>
+</ul>
+<p>Once your streaming destination is configured, click <strong>Start Streaming</strong> in OBS.</p>
+<h3 id="when-you-finish">When you finish</h3>
+<ol>
+<li>Stop streaming or recording in OBS.</li>
+<li>Open <strong>Video output</strong> in RusTuberV and click <strong>Syphon Stop</strong>, <strong>Spout2 Stop</strong>, and <strong>Stop NDI</strong> for the active transports.</li>
+<li>Close RusTuberV.</li>
+</ol>
+<p>NDI® is a registered trademark of Vizrt NDI AB.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<h3 id="startup-checks">Startup checks</h3>
+<p>On Windows, a startup error dialog shows the cause and the affected configuration file or managed folder path.</p>
+<p>For a <code>settings.toml</code> or <code>tracking_profile.toml</code> error, back up the indicated file and check its TOML syntax and configuration version. If a newer app version saved the settings, use a compatible app version. For access errors, check read/write permissions at the displayed path. Include the app version and the complete error text when reporting a problem.</p>
+<h3 id="problems-after-startup">Problems after startup</h3>
+<p><img loading="lazy" decoding="async" src="images/13-diagnostics.png" alt="Check the face detection state in Diagnostics" /></p>
+<div class="table-scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Camera selection</td>
+<td>Check the connection and click Refresh cameras. Close other apps using the camera. Check OS camera permission</td>
+</tr>
+<tr>
+<td>Avatar movement</td>
+<td>Select a VRM and camera. Check the face status in Diagnostics and face the camera. Add lighting in front of your face if needed</td>
+</tr>
+<tr>
+<td>Face detection</td>
+<td>Adjust your distance from the camera so your face fits in the frame</td>
+</tr>
+<tr>
+<td>Avatar tilts while you face forward</td>
+<td>Use Pose &amp; camera → Neutral pose → Redo</td>
+</tr>
+<tr>
+<td>Arm and hand tracking</td>
+<td>Check Track arms from the webcam. Keep shoulders, elbows, wrists, and hands visible. Use Recalibrate arm length if needed</td>
+</tr>
+<tr>
+<td>Avatar too small or cut off</td>
+<td>Adjust with the wheel or right-drag. Use Reset avatar framing to start again</td>
+</tr>
+<tr>
+<td>Expression keys</td>
+<td>Select the RusTuberV window. Close open lists or file dialogs before pressing the key</td>
+</tr>
+<tr>
+<td>Spout2 reception</td>
+<td>Check plugin compatibility with OBS, run OBS and RusTuberV on the same GPU, and select RusTuberV as the sender</td>
+</tr>
+<tr>
+<td>Spout2 transparency</td>
+<td>Set Spout2 Capture’s Composite Mode to Premultiplied Alpha</td>
+</tr>
+<tr>
+<td>Adding an NDI source</td>
+<td>Install DistroAV and the required NDI Runtime, then restart OBS</td>
+</tr>
+<tr>
+<td>NDI sender selection</td>
+<td>Check that RusTuberV says Sending. Reopen the Source name list in OBS</td>
+</tr>
+<tr>
+<td>Receivers reads 0</td>
+<td>Select RusTuberV in OBS and make the source visible. Receivers counts connections receiving the video</td>
+</tr>
+<tr>
+<td>NDI runtime</td>
+<td>Update RusTuberV in the store. For OBS, install DistroAV and its required NDI Runtime</td>
+</tr>
+<tr>
+<td>Model loading failed</td>
+<td>Check that the file is a <code>.vrm</code>, then try Retry load. Try another avatar too</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="check-your-camera-image">Check your camera image</h3>
+<p>Scroll down in <strong>Pose &amp; camera</strong> and click <strong>Preview camera…</strong>. Read the message and click <strong>Show camera image</strong> to check your position. When finished, click <strong>Hide camera</strong> or press Esc.</p>
+<p><strong>If OBS captures the app window or your desktop, this camera image will be captured too.</strong> Check the OBS preview before streaming or recording. <a href="https://obsproject.com/kb/window-capture-sources">OBS Window Capture captures the selected window.</a></p>
+<h2 id="show-the-avatar-on-looking-glass">Show the avatar on Looking Glass</h2>
+<p>If you have a Looking Glass display, you can show your avatar on it too.</p>
+<ol>
+<li>Connect the display and start Looking Glass Bridge.</li>
+<li>Open <strong>Looking Glass output</strong> on the left.</li>
+<li>Select your device and click <strong>Start output</strong>.</li>
+<li>Click <strong>Stop output</strong> when finished.</li>
+</ol>
+<p><img loading="lazy" decoding="async" src="images/14-looking-glass.png" alt="Select a Looking Glass device and use Refresh devices, Start output, and Stop output" /></p>
+<p>To update the device list, check the connection and that Bridge is running, then click <strong>Refresh devices</strong>.</p>
+<hr />
+<p>Screen examples: RusTuberV 0.1.0 for Windows and OBS Studio 32.2.2. Avatar: AvatarSample_C by pixiv VRoid Project. Obtain your avatar from its distributor and follow its usage terms.</p>
+<p><a href="https://github.com/matsuvr/RusTuberV/blob/main/README.en.md">Project README</a></p>
+</article><div class="manual-end"><a href="#main">Back to top <span aria-hidden="true">↑</span></a><a href="https://github.com/matsuvr/RusTuberV/issues">Help &amp; issues <span aria-hidden="true">↗</span></a></div></main>
+  </div>
+  <footer class="site-footer section-wrap"><div class="footer-main"><a class="brand" href="../../"><img src="../../assets/app-icon.svg" width="28" height="28" alt=""><span>RusTuberV</span></a><nav aria-label="GitHub"><a href="https://github.com/matsuvr/RusTuberV">GitHub</a><a href="https://github.com/matsuvr/RusTuberV/blob/main/LICENSE">MIT License</a></nav></div></footer>
+</body>
+</html>
