@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use nokhwa::Camera;
-use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{
     ApiBackend, CameraFormat as NokhwaFormat, CameraIndex, CameraInfo, FrameFormat, Resolution,
 };
@@ -239,9 +238,11 @@ impl CameraStream for MsmfStream {
 
         // A frame that could not be read is not a decode failure, so it gets its
         // own variant and no decoder is run for it.
+        // The stream format was negotiated at open. frame() would query it
+        // again and copy the captured bytes into another nokhwa Buffer.
         let buffer = self
             .camera
-            .frame()
+            .frame_raw()
             .map_err(|e| map_nokhwa_error(CameraOperation::ReadFrame, e))?;
 
         self.seq += 1;
@@ -269,28 +270,26 @@ impl CameraStream for MsmfStream {
     }
 }
 
-/// Decode a nokhwa buffer into raw pixel data.
-///
-/// The returned `Arc<[u8]>` shares the decoder's buffer when that decoder
-/// already produced one, so no intermediate `Vec` is created for the formats
-/// that need no conversion. A format this decoder cannot read returns an
-/// error, so a truncated or unsupported buffer is never published as a frame.
+/// Decode the negotiated byte stream into pixels shared by both workers.
 fn decode_frame(
-    buffer: &nokhwa::Buffer,
+    buffer: &[u8],
     source_format: FrameFormat,
     format: &CameraFormat,
 ) -> Result<(Arc<[u8]>, PixelFormat, usize), CameraError> {
     match source_format {
         FrameFormat::MJPEG => {
-            let decoded = buffer
-                .decode_image::<RgbFormat>()
+            let rgb = nokhwa::utils::mjpeg_to_rgb(buffer, false)
                 .map_err(|e| CameraError::FrameDecodeFailed(format!("MJPEG decode: {e}")))?;
-            let rgb = decoded.into_raw();
             let stride = format.width as usize * 3;
+            if stride.checked_mul(format.height as usize) != Some(rgb.len()) {
+                return Err(CameraError::FrameDecodeFailed(
+                    "MJPEG size differs from the negotiated capture format".into(),
+                ));
+            }
             Ok((rgb.into(), PixelFormat::Rgb8, stride))
         }
         FrameFormat::YUYV => {
-            let rgb = yuyv_to_rgb(buffer.buffer(), format.width, format.height)?;
+            let rgb = yuyv_to_rgb(buffer, format.width, format.height)?;
             let stride = format.width as usize * 3;
             Ok((rgb.into(), PixelFormat::Rgb8, stride))
         }
@@ -299,15 +298,15 @@ fn decode_frame(
         // that allocation still happens; only the redundant buffer is gone.
         FrameFormat::RAWRGB => {
             let stride = format.width as usize * 3;
-            Ok((Arc::from(buffer.buffer()), PixelFormat::Rgb8, stride))
+            Ok((Arc::from(buffer), PixelFormat::Rgb8, stride))
         }
         FrameFormat::RAWBGR => {
             let stride = format.width as usize * 3;
-            Ok((Arc::from(buffer.buffer()), PixelFormat::Bgr8, stride))
+            Ok((Arc::from(buffer), PixelFormat::Bgr8, stride))
         }
         FrameFormat::GRAY => {
             let stride = format.width as usize;
-            Ok((Arc::from(buffer.buffer()), PixelFormat::Gray8, stride))
+            Ok((Arc::from(buffer), PixelFormat::Gray8, stride))
         }
         FrameFormat::NV12 => Err(CameraError::FrameDecodeFailed(
             "NV12 not yet supported".into(),
@@ -527,9 +526,8 @@ mod tests {
             fps_denominator: 1,
             format: PixelFormat::Bgr8,
         };
-        let buffer = nokhwa::Buffer::new(Resolution::new(2, 1), &[], FrameFormat::YUYV);
         assert!(matches!(
-            decode_frame(&buffer, FrameFormat::YUYV, &format),
+            decode_frame(&[], FrameFormat::YUYV, &format),
             Err(CameraError::FrameDecodeFailed(_))
         ));
     }
@@ -543,10 +541,9 @@ mod tests {
             fps_denominator: 1,
             format: PixelFormat::Bgr8,
         };
-        let buffer =
-            nokhwa::Buffer::new(Resolution::new(2, 1), &[0, 128, 0, 128], FrameFormat::YUYV);
         let (data, pixel_format, stride) =
-            decode_frame(&buffer, FrameFormat::YUYV, &format).expect("complete buffer decodes");
+            decode_frame(&[0, 128, 0, 128], FrameFormat::YUYV, &format)
+                .expect("complete buffer decodes");
         assert_eq!(data, Arc::from([0u8; 6]));
         assert_eq!(pixel_format, PixelFormat::Rgb8);
         assert_eq!(stride, 6);
@@ -571,9 +568,8 @@ mod tests {
             format: PixelFormat::Rgb8,
         };
         for (source_format, pixel_format, stride) in cases {
-            let buffer = nokhwa::Buffer::new(Resolution::new(2, 1), &bytes, source_format);
             let (data, decoded, decoded_stride) =
-                decode_frame(&buffer, source_format, &format).expect("raw format decodes");
+                decode_frame(&bytes, source_format, &format).expect("raw format decodes");
             assert_eq!(&*data, &bytes, "{source_format:?}");
             assert_eq!(decoded, pixel_format, "{source_format:?}");
             assert_eq!(decoded_stride, stride, "{source_format:?}");
@@ -679,7 +675,7 @@ mod tests {
             nokhwa::NokhwaError::GeneralError("busy".into()),
         );
         let decode = decode_frame(
-            &nokhwa::Buffer::new(Resolution::new(1, 1), &[], FrameFormat::NV12),
+            &[],
             FrameFormat::NV12,
             &CameraFormat {
                 width: 1,
