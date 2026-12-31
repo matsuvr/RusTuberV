@@ -1,7 +1,7 @@
 # Build the x64 Microsoft Store MSIX and optionally the BOOTH setup ZIP.
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.0.2',
+    [string]$Version = '1.0.3',
     [string]$NdiSdk = 'C:\Program Files\NDI\NDI 6 SDK',
     [string]$MsysRoot = 'C:\msys64',
     [string]$WindowsSdkBin,
