@@ -953,7 +953,10 @@ impl ArmSideState {
         if !wrist_usable {
             self.pending_wrist = None;
             self.wrist_lost = !adopted;
-            if adopted
+            // A wrist can lose its lock during a sustained crossing. A
+            // calibrated shoulder and elbow in the image remain useful.
+            // follow_elbow requires a prior arm and never adopts the wrist.
+            if (adopted || image.is_some())
                 && elbow_usable
                 && let Some(arm) = arm
             {
@@ -976,6 +979,9 @@ impl ArmSideState {
                     || !(0.5..=1.5).contains(&(upper.norm() + lower.norm()))))
         {
             self.pending_wrist = None;
+            if elbow_usable && image.is_some() {
+                self.follow_elbow(arm, reference);
+            }
             return;
         }
         let far =
@@ -2584,6 +2590,37 @@ mod tests {
     }
 
     #[test]
+    fn a_visible_upper_arm_survives_a_long_wrist_overlap_without_adopting_the_hand() {
+        let profile = ArmTrackingProfile::default();
+        let mut state = tracked_state(arm(), &profile);
+        for seq in 500..512 {
+            let frame = camera_frame(seq, "overlap");
+            state = step_arm_tracking(&state, Some(&frame), frame.captured_at, &profile).0;
+        }
+        assert!(!state.left.adoption.adopted);
+        let before = state.left.source.unwrap();
+        let mut frame = camera_frame(512, "overlap");
+        frame.observation.as_mut().unwrap().left.elbow = point([0.27, -0.1, 0.0]);
+        let (next, control) = step_arm_tracking(&state, Some(&frame), frame.captured_at, &profile);
+        assert_eq!(
+            control.unwrap().position_source[0],
+            ArmPositionSource::ElbowOnly
+        );
+        assert!(
+            !next.left.presence.wrist && !next.left.presence.palm && !next.left.presence.fingers
+        );
+        assert!(!next.left.adoption.adopted);
+        assert_ne!(before.elbow_pole, next.left.source.unwrap().elbow_pole);
+        assert_eq!(state.left.calibration, next.left.calibration);
+        let lost = camera_frame(513, "hiddenElbow");
+        let (_, output) = step_arm_tracking(&next, Some(&lost), lost.captured_at, &profile);
+        assert_eq!(
+            output.unwrap().position_source[0],
+            ArmPositionSource::Missing
+        );
+    }
+
+    #[test]
     fn a_reversed_hand_cannot_pull_the_forearm_but_local_digits_survive() {
         let profile = ArmTrackingProfile::default();
         let state = tracked_state(curled_arm(-0.7), &profile);
@@ -2703,6 +2740,10 @@ mod tests {
                             source == ArmPositionSource::ElbowOnly,
                             current && seen.elbow && !seen.wrist
                         );
+                    }
+                    if event["upperOnly"] == true && state.left.source.is_some() {
+                        assert_eq!(control.position_source[0], ArmPositionSource::ElbowOnly);
+                        assert!(!state.left.presence.wrist);
                     }
                 }
                 if event["source"] == "foreshortened"

@@ -30,11 +30,15 @@ fn an_elbow_that_already_carried_the_wrist_does_not_add_a_second_sweep() {
     let chain = crate::upper_limb::tests::chain(crate::arm::ArmSide::Left);
     let start = crate::upper_limb::tests::state(0.6, 0.8, -0.2, 0.7);
     let end = crate::upper_limb::tests::state(0.6, 0.8, -0.2, 0.9);
-    let project = ArmJoints::wrist_projection(&chain);
+    let project = ArmJoints::arm_projection(&chain);
+    let [elbow, wrist] = project(start).unwrap();
+    let [_, predicted] = project(end).unwrap();
     let mut goal = ArmGoal::resting(&chain, Default::default()).unwrap();
-    goal.shoulder = Some(chain.rest.upper_arm.position);
-    let at = chain.rest.upper_arm.position + project(start).unwrap();
-    let step = project(end).unwrap() - project(start).unwrap();
+    let origin = chain.rest.upper_arm.position;
+    goal.shoulder = Some(origin);
+    goal.elbow = Some(origin + elbow);
+    let at = origin + wrist;
+    let step = predicted - wrist;
     let motion = ArmMotion {
         sample: Some(start),
         misses: 1,
@@ -44,10 +48,69 @@ fn an_elbow_that_already_carried_the_wrist_does_not_add_a_second_sweep() {
     motion.correct_from_elbow(&mut goal, &chain, end);
     let traveled = (goal.wrist - at).dot(step) / step.length_squared();
     assert!(traveled > 0.0 && traveled <= 1.0);
+    let carried = at + step;
+    goal.wrist = carried;
+    motion.correct_from_elbow(&mut goal, &chain, end);
+    assert!(goal.wrist.distance(carried) < 1e-6);
     let ahead = at + 1.5 * step;
     goal.wrist = ahead;
     motion.correct_from_elbow(&mut goal, &chain, end);
     assert_eq!(goal.wrist, ahead);
+}
+
+#[test]
+fn a_quiet_elbow_does_not_amplify_small_wrist_oscillations_during_a_gap() {
+    let chain = crate::upper_limb::tests::chain(crate::arm::ArmSide::Left);
+    let pose = |angle| crate::upper_limb::tests::state(0.6, 0.8, -0.2, angle);
+    let start = pose(0.7);
+    let project = ArmJoints::arm_projection(&chain);
+    let [elbow, wrist] = project(start).unwrap();
+    let origin = chain.rest.upper_arm.position;
+    let mut goal = ArmGoal::resting(&chain, Default::default()).unwrap();
+    goal.shoulder = Some(origin);
+    goal.elbow = Some(origin + elbow);
+    let motion = ArmMotion {
+        sample: Some(start),
+        misses: 1,
+        ..Default::default()
+    };
+    for angle in [0.69, 0.71] {
+        let step = pose(angle);
+        let [_, predicted] = project(step).unwrap();
+        goal.wrist = origin + wrist;
+        motion.correct_from_elbow(&mut goal, &chain, step);
+        assert!(goal.wrist.distance(origin + wrist) < 0.1 * wrist.distance(predicted));
+    }
+}
+
+#[test]
+fn a_reversing_upper_arm_transports_the_current_bend_without_the_old_velocity() {
+    for side in [crate::arm::ArmSide::Left, crate::arm::ArmSide::Right] {
+        let chain = crate::upper_limb::tests::chain(side);
+        let project = ArmJoints::arm_projection(&chain);
+        let start = crate::upper_limb::tests::state(0.6, 0.8, -0.2, 0.7);
+        let next = crate::upper_limb::tests::state(0.6, 1.0, -0.2, 0.9);
+        let [u, w] = project(start).unwrap();
+        let [v, z] = project(next).unwrap();
+        let motion = ArmMotion {
+            sample: Some(start),
+            misses: 1,
+            ..Default::default()
+        };
+        let [from, to] = motion.elbow_forecast(v, &chain, next).unwrap();
+        assert_eq!(from, w);
+        assert!(to.distance(z) < 1e-6);
+        let measured = (u * 2.0 - v).normalize() * u.length();
+        let forecast = motion.elbow_forecast(measured, &chain, next).unwrap();
+        let [_, end] = forecast;
+        let lower = end - measured;
+        assert!((lower.length() - (w - u).length()).abs() < 1e-6);
+        assert!((measured.angle_between(lower) - u.angle_between(w - u)).abs() < 1e-5);
+        assert_eq!(
+            motion.elbow_forecast(measured, &chain, next),
+            Some(forecast)
+        );
+    }
 }
 
 #[test]
@@ -61,8 +124,8 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
     ));
     let generation = app.world().get::<AvatarBinding>(root).unwrap().generation;
     app.world_mut().resource_mut::<ArmSourceSelection>().mode = ArmPoseSourceKind::TrackedPose;
-    let target = |angle| {
-        let pose = crate::upper_limb::tests::state(0.6, 0.8, -0.2, angle)
+    let target = |angle, elevation| {
+        let pose = crate::upper_limb::tests::state(0.6, elevation, -0.2, angle)
             .forward(&left)
             .unwrap();
         let relative =
@@ -76,8 +139,10 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
         }
     };
     let mut wrists = Vec::new();
-    for seq in 1..=48 {
-        let visible = !(41..=45).contains(&seq);
+    for seq in 1..=70 {
+        let visible = seq <= 40 || (46..=48).contains(&seq);
+        let guided = (49..=60).contains(&seq);
+        let fading = seq > 62;
         let bend = if seq >= 46 {
             0.88 // The hand reversed while hidden.
         } else if visible {
@@ -85,6 +150,18 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
         } else {
             0.1 // A held target contradicting the visible sweep.
         };
+        let mut sample = target(bend, 0.8);
+        if guided {
+            // ElbowOnly transports the last forearm without a wrist measurement.
+            let lift = (seq - 48) as f32 * 0.035;
+            let elbow = target(bend, 0.8 + lift).elbow_pole;
+            let turn = Quat::from_rotation_arc(
+                Vec3::from_array(sample.elbow_pole).normalize(),
+                Vec3::from_array(elbow).normalize(),
+            );
+            sample.elbow_pole = elbow;
+            sample.wrist = (turn * Vec3::from_array(sample.wrist)).to_array();
+        }
         let t = vtuber_core::MonoTimeNs(seq * 33_333_333);
         *app.world_mut().resource_mut::<TrackedArmControl>() = TrackedArmControl {
             generation: Some(generation),
@@ -93,22 +170,28 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
                 source_seq: vtuber_core::FrameSeq(seq),
                 captured_at: t,
                 produced_at: t,
-                thorax: None,
+                thorax: fading.then_some(vtuber_core::arm_tracking::ThoraxTarget {
+                    rotation: Quat::IDENTITY.to_array(),
+                    shoulder_offsets: [[0.0, -0.06, 0.0]; 2],
+                    weight: 1.0,
+                }),
                 position_source: [
                     if visible {
                         ArmPositionSource::Wrist
+                    } else if guided {
+                        ArmPositionSource::ElbowOnly
                     } else {
                         ArmPositionSource::Missing
                     },
                     ArmPositionSource::Missing,
                 ],
                 targets: ArmTrackingTargets {
-                    left: Some(target(bend)),
+                    left: Some(sample),
                     right: None,
                 },
                 weights: ArmBlendWeights {
                     left: ArmBlendWeight {
-                        wrist: 1.0,
+                        wrist: if fading { 0.98 } else { 1.0 },
                         pole: 1.0,
                         ..Default::default()
                     },
@@ -133,6 +216,16 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
                 (wrist.distance(position(right.lower_arm)) - right.rest.forearm_length).abs()
                     < 2e-6
             );
+            if fading {
+                // A new shoulder centre must not be added to an absolute
+                // hand position on every loss tick.
+                let goal = state.solved_goals.unwrap()[1].unwrap();
+                let origin = goal.shoulder.unwrap_or(right.rest.upper_arm.position);
+                let projected =
+                    ArmJoints::arm_projection(&right)(state.motion[1].coast.unwrap()).unwrap();
+                assert!((goal.elbow.unwrap() - origin).distance(projected[0]) < 1e-5);
+                assert!((goal.wrist - origin).distance(projected[1]) < 1e-5);
+            }
             wrists.push(wrist);
         }
     }
@@ -142,6 +235,10 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
     assert!(wrists[5].distance(wrists[6]) < 1e-5);
     assert!(velocity.dot(wrists[7] - wrists[6]) < 0.0);
     assert!(wrists[6].distance(wrists[9]) > 1e-4);
+    // The elbow continues to lift after wrist inertia has expired.
+    // Losing both joints must not send the hand back to an old anchor.
+    assert!(wrists[21].y > wrists[14].y + 0.01, "{:?}", &wrists[14..]);
+    assert!(wrists[21].distance(wrists[23]) < 1e-5);
 }
 
 #[test]

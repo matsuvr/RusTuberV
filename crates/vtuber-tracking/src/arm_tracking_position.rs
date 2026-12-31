@@ -221,6 +221,12 @@ impl ArmPositionSmoother {
             self.observe(target.map(|a| a.wrist), time);
             if target.is_none() {
                 self.before_gap = history;
+                // The measured upper arm carried the last forearm. Sample
+                // both filters at the same camera deadline, without giving
+                // the missing wrist any image velocity of its own.
+                if projection.is_some() {
+                    self.remaining_sec = 1.0 / 30.0;
+                }
             }
             return;
         };
@@ -242,7 +248,13 @@ impl ArmPositionSmoother {
                 self.motion.last_rate = chord.cap_magnitude(3.0) * agreement;
                 // Restart only the part of the trajectory that both sides
                 // of the gap confirm. A turn keeps zero forward velocity.
-                self.motion.trend = self.motion.last_rate.cap_magnitude(0.55);
+                // Discount the extra lead by the squared interval since
+                // the last sighting: acceleration error grows with dt².
+                let coherence = (2.0 * incoming.dot(&chord)
+                    / (incoming.norm_squared() + chord.norm_squared() + QUIET_RATE.powi(2)))
+                .clamp(0.0, 1.0);
+                let extra = 0.65 * coherence.powi(4) / (30.0 * dt).max(1.0).powi(2);
+                self.motion.trend = self.motion.last_rate.cap_magnitude(0.55 + extra);
             }
             return;
         }
@@ -460,6 +472,7 @@ mod tests {
         wrist.lead = Vector2::new(0.15, 0.0);
         wrist.observe_wrist(None, Some(view), MonoTimeNs(33_333_333));
         assert_eq!(wrist.sweep_speed(), 0.0);
+        assert_eq!(wrist.remaining_sec, 1.0 / 30.0);
         assert_eq!(
             wrist.step_for_ik(Vector3::zeros(), 1.0 / 60.0, 0.14),
             Vector3::zeros()
@@ -623,13 +636,19 @@ mod tests {
         observe_image(&mut hand, 0.30, 0);
         observe_image(&mut hand, 0.40, 1);
         assert!(hand.lead.x > 0.0);
+        let mut brief = hand;
         for frame in 2..=3 {
             hand.observe_wrist(None, None, MonoTimeNs(frame * 33_333_333));
+            if frame == 2 {
+                brief = hand;
+            }
             assert_eq!(hand.motion, PlanarMotion::default());
             assert_eq!(hand.lead, Vector2::zeros());
         }
+        observe_image(&mut brief, 0.56, 3);
         let mut forward = hand;
         observe_image(&mut forward, 0.64, 4);
+        assert!(brief.lead.x > forward.lead.x);
         assert!((1.19..1.21).contains(&forward.motion.velocity.x));
         assert!(forward.lead.x > 0.0 && forward.lead.x < 0.08);
         let mut gentle = hand;

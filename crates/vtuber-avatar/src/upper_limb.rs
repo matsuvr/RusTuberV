@@ -275,9 +275,15 @@ impl ArmJoints {
         input.skeleton_rest()
     }
 
-    /// The horizon only needs shoulder-relative wrist positions. Share
-    /// the rest geometry and skip the rigid palm and skin transforms.
     pub(super) fn wrist_projection(chain: &ArmChainBinding) -> impl Fn(Self) -> Option<Vec3> + '_ {
+        let project = Self::arm_projection(chain);
+        move |arm| project(arm).map(|[_, wrist]| wrist)
+    }
+
+    /// Elbow and wrist relative to the same shoulder. No skin or hand FK.
+    pub(super) fn arm_projection(
+        chain: &ArmChainBinding,
+    ) -> impl Fn(Self) -> Option<[Vec3; 2]> + '_ {
         let rest = Self::skeleton(chain);
         move |arm: Self| {
             let (upper, girdle) = arm.shoulder_frame(chain)?;
@@ -288,7 +294,7 @@ impl ArmJoints {
             }
             let [_, _, _, flexion, roll, ..] = arm.angles;
             let pose = crate::skeleton::from_joints(rest, upper, flexion, roll)?;
-            Some(pose.end - rest.start)
+            Some([pose.middle - rest.start, pose.end - rest.start])
         }
     }
 

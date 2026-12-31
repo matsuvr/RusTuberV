@@ -93,8 +93,12 @@ impl ArmMotion {
         self.rejoining = false;
         // One forecast per missing image, including a stalled pose worker.
         // A render refresh or a hand-only replacement cannot add another step.
-        if self.misses >= 3
-            || (self.coast.is_some() && !fresh && self.elapsed < SOLVE_INTERVAL_SECONDS)
+        // After the second coast the hinge stops. Still anchor every
+        // fresh image at the displayed pose: the elbow may have carried
+        // the hand since then, even if it too has now disappeared.
+        if self.coast.is_some()
+            && !fresh
+            && (self.misses >= 3 || self.elapsed < SOLVE_INTERVAL_SECONDS)
         {
             return false;
         }
@@ -111,7 +115,7 @@ impl ArmMotion {
         }
         self.sample = Some(now);
         self.elapsed = 0.0;
-        self.misses += 1;
+        self.misses = self.misses.saturating_add(1).min(3);
         self.coast = Some(target);
         false
     }
@@ -134,29 +138,82 @@ impl ArmMotion {
         target
     }
 
-    /// The measured upper arm already carries the forearm. Keep only
-    /// travel it has not covered, favouring the elbow on a reversal.
+    /// The observed upper arm carries the last measured forearm, usually
+    /// ahead of the displayed joints. Only spend the unfulfilled part of
+    /// the predicted motion. Never add a second full shoulder displacement.
     fn correct_from_elbow(
         &self,
         goal: &mut ArmGoal,
         chain: &crate::arm::ArmChainBinding,
         target: ArmJoints,
     ) {
-        if self.misses > 2 {
-            return;
-        }
-        let project = ArmJoints::wrist_projection(chain);
-        let Some((from, to)) = self.sample.and_then(&project).zip(project(target)) else {
+        let origin = goal.shoulder.unwrap_or(chain.rest.upper_arm.position);
+        let Some(elbow) = goal.elbow.map(|p| p - origin) else {
             return;
         };
-        let velocity = to - from;
-        let origin = goal.shoulder.unwrap_or(chain.rest.upper_arm.position);
-        let delta = origin + to - goal.wrist;
+        let Some([start, end]) = self.elbow_forecast(elbow, chain, target) else {
+            return;
+        };
+        let step = end - start;
+        let gap = end - (goal.wrist - origin);
         let reach = chain.rest.total_arm_length;
-        let radius2 = (0.15 * reach).powi(2);
-        let gain = (delta.dot(velocity) / (velocity.length_squared() + (0.02 * reach).powi(2)))
-            .clamp(0.0, 1.0);
-        goal.wrist += velocity * (gain * radius2 / (radius2 + delta.length_squared()));
+        let noise2 = (ArmGoal::NOISE_RADIUS * reach).powi(2);
+        let fraction = (gap.dot(step) / (step.length_squared() + noise2)).clamp(0.0, 1.0);
+        if fraction == 0.0 {
+            return;
+        }
+        // A large discrepancy can be a different hand: trust the
+        // transported measurement over a divergent extrapolation.
+        let radius2 = (0.20 * reach).powi(2);
+        let correction = step * (fraction * radius2 / (radius2 + gap.length_squared()));
+        let ray = goal.wrist - origin + correction;
+        goal.wrist = origin
+            + goal
+                .view_axis
+                .map_or(ray, |axis| ArmGoal::wrist_ray(ray, axis, reach));
+        let lower = goal.wrist - origin - elbow;
+        goal.bend = lower
+            .try_normalize()
+            .map(|v| elbow.angle_between(v))
+            .filter(|angle| *angle <= crate::arm::ELBOW_FLEXION_LIMIT_RAD);
+    }
+
+    /// Express the old pose and the extrapolated pose in the same
+    /// shoulder frame. Replace their swing by the observed upper arm.
+    fn elbow_forecast(
+        &self,
+        elbow: Vec3,
+        chain: &crate::arm::ArmChainBinding,
+        target: ArmJoints,
+    ) -> Option<[Vec3; 2]> {
+        let project = ArmJoints::arm_projection(chain);
+        let anchor = self.sample?;
+        let current = project(anchor)?;
+        let measured = elbow.try_normalize()?;
+        let carry = |[upper, wrist]: [Vec3; 2]| {
+            let turn = Quat::from_rotation_arc(upper.try_normalize()?, measured);
+            Some(turn * (wrist - upper))
+        };
+        let held = carry(current)?;
+        let [start, wrist] = current;
+        let upper = measured * chain.rest.upper_arm_length;
+        let mut lower = held;
+        if target != anchor
+            && let Some(prediction) = project(target)
+            && let Some(predicted) = carry(prediction)
+        {
+            // Compare both forearms in the same shoulder frame. Fade
+            // independent motion inside the noise band. A reversal of
+            // the observed elbow brakes even a fast old hinge velocity.
+            let [next, _] = prediction;
+            let noise2 = (ArmGoal::NOISE_RADIUS * chain.rest.total_arm_length).powi(2);
+            let motion = (predicted.distance_squared(held) / noise2).min(1.0);
+            let brake = (1.0 + (next - start).dot(upper - start) / noise2).clamp(0.0, 1.0);
+            if let Some(direction) = held.lerp(predicted, motion * brake).try_normalize() {
+                lower = direction * held.length();
+            }
+        }
+        Some([wrist, upper + lower])
     }
 }
 
@@ -534,9 +591,15 @@ pub fn update_upper_limb_targets(
                 motion.correct_from_elbow(goal, chain, target);
             } else if weight >= motion.weight {
                 *slot = Some(motion.free_reach(chain, target));
-            } else if let Some(pose) = target.forward(chain) {
-                // Start the configured loss return at the end of the coast.
-                goal.wrist = pose.wrist;
+            } else if let Some([elbow, wrist]) = ArmJoints::arm_projection(chain)(target) {
+                // Fade from the same shoulder-relative pose as the camera
+                // residuals. Reapplying the absolute clavicle offset each
+                // frame makes a hidden arm climb even at zero velocity.
+                let origin = goal.shoulder.unwrap_or(chain.rest.upper_arm.position);
+                goal.wrist = origin + wrist;
+                goal.elbow = Some(origin + elbow);
+                goal.elbow_plane = None;
+                goal.bend = None;
             }
         }
         if recovered {
@@ -1650,6 +1713,8 @@ mod tests {
                 assert_eq!(row["correcting"], recovered);
                 assert_eq!(number(&row["gap"]), i64::from(motion.misses));
                 assert_eq!(motion.coast.is_some(), tracking && !seen);
+                let ticks = (motion.elapsed / RENDER_INTERVAL_SECONDS).round().min(4.0);
+                assert_eq!(number(&row["ageTicks"]), ticks as i64);
                 let due = solve_due(fresh, tracking, elapsed);
                 assert_eq!(row["due"], due);
                 let slot = row["slot"].as_str().unwrap();

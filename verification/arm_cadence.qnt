@@ -29,7 +29,7 @@ module arm_cadence {
       seen' = observed,
       correcting' = (wrist and observed and (gap > 0 or (correcting and not(newFrame)))),
       gap' = if (not(wrist) or observed) 0 else if (advance) gap + 1 else gap,
-      ageTicks' = if (not(wrist) or (observed and (newFrame or gap > 0)) or (not(observed) and advance)) 0 else ticks,
+      ageTicks' = if (not(wrist) or (observed and (newFrame or gap > 0)) or (not(observed) and (advance or newFrame))) 0 else ticks,
       elapsed' = age, fresh' = newFrame, tracking' = wrist,
       due' = launch, slot' = window, redirected' = replace,
       sameTick' = (launch and wrist and (window == "ready" or replace)),
@@ -67,6 +67,8 @@ module arm_cadence {
     .then(tick(false, true, "live", false)).expect(gap == 1)
     .then(tick(false, true, "live", false)).expect(gap == 2)
     .then(tick(true, true, "live", false)).expect(gap == 3)
+    .then(tick(false, true, "live", false)).expect(ageTicks == 1)
+    .then(tick(true, true, "live", false)).expect(ageTicks == 0 and gap == 3)
     .then(tick(true, true, "live", true)).expect(gap == 0 and correcting)
     .then(tick(false, true, "live", true)).expect(correcting)
     .then(tick(true, true, "live", true)).expect(not(correcting))

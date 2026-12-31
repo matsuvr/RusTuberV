@@ -2,6 +2,7 @@
 // not supply another camera observation to the hysteresis counters.
 module arm_observation {
   var source: str
+  var upperOnly: bool
   var fresh: bool
   var held: int
   var adopted: bool
@@ -9,7 +10,7 @@ module arm_observation {
   var good: int
   var bad: int
   action init = all {
-    source' = "overlap", fresh' = false, held' = 2, adopted' = false,
+    upperOnly' = false, source' = "overlap", fresh' = false, held' = 2, adopted' = false,
     returned' = false, good' = 0, bad' = 0,
   }
   action observe(s: str): bool = {
@@ -20,6 +21,9 @@ module arm_observation {
     val hits = if (band) good else if (not(supported)) 0 else if (good < needed) good + 1 else needed
     val misses = if (band) bad else if (supported) 0 else if (bad < 6) bad + 1 else 6
     all {
+      // In these fixtures the upper arm is visible and only the wrist
+      // is unusable. It may steer a previously calibrated arm.
+      upperOnly' = (s == "overlap" or s == "outside" or s == "folded"),
       source' = s, fresh' = true, held' = 0,
       good' = hits, bad' = misses,
       adopted' = (hits == needed or (adopted and misses < 6)),
@@ -27,13 +31,14 @@ module arm_observation {
     }
   }
   action hold = all {
+    upperOnly' = (upperOnly and held == 0),
     source' = source, fresh' = false, held' = if (held < 2) held + 1 else 2,
     good' = good, bad' = bad,
     adopted' = adopted, returned' = returned,
   }
   // On a visible arm, the hand result completes the same observation.
   action complete = all {
-    source == "preview", source' = "hand", fresh' = false, held' = if (held < 2) held + 1 else 2,
+    upperOnly' = false, source == "preview", source' = "hand", fresh' = false, held' = if (held < 2) held + 1 else 2,
     good' = good, bad' = bad, adopted' = adopted, returned' = returned,
   }
   action step = any {
@@ -44,6 +49,7 @@ module arm_observation {
   val safety = and {
     held >= 0 and held <= 2,
     fresh implies held == 0,
+    upperOnly implies (held < 2 and good == 0),
     good == 0 or bad == 0,
     (bad == 6) implies not(adopted),
     (good == 4 or (returned and good == 2)) implies adopted,
@@ -58,7 +64,8 @@ module arm_observation {
     .then(observe("foreshortened")).expect(adopted and bad == 0)
     .then(observe("outside")).then(observe("hiddenElbow")).then(observe("overlap"))
     .then(hold).then(observe("overlap")).then(observe("overlap")).expect(adopted)
-    .then(observe("overlap")).expect(not(adopted))
+    .then(observe("overlap")).expect(not(adopted) and upperOnly)
+    .then(hold).expect(upperOnly).then(hold).expect(not(upperOnly))
     .then(observe("separate")).then(hold).expect(not(adopted))
     .then(observe("separate")).expect(adopted)
   run reentryTest = init.then(observe("visibleAgain")).expect(good == 0)

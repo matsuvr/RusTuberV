@@ -188,7 +188,7 @@ pub(crate) struct ArmGoal {
 }
 
 impl ArmGoal {
-    const NOISE_RADIUS: f32 = 0.025;
+    pub(super) const NOISE_RADIUS: f32 = 0.025;
     const SCREEN_SCALE: f32 = 4.0;
 
     /// Advance of the observed wrist relative to its own shoulder. A change
