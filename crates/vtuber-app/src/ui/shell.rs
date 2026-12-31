@@ -10,6 +10,7 @@ use crate::{
     settings::AppSettings,
     ui_model::{Pane, UiViewModel},
 };
+use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::window::{FileDragAndDrop, PrimaryWindow};
 use std::collections::BTreeSet;
@@ -298,6 +299,7 @@ fn transition(
         (With<Workspace>, Without<SettingsControl>),
     >,
     mut settings: Query<(&mut UiTransform, &mut Visibility), With<SettingsControl>>,
+    mut viewport: Query<(&mut RenderLayers, &mut Msaa), With<AvatarViewportCamera>>,
     mut output: Option<ResMut<AvatarOutputState>>,
     vm: Res<UiViewModel>,
 ) {
@@ -310,6 +312,18 @@ fn transition(
     };
     if progress != state.avatar_only_progress {
         state.avatar_only_progress = progress;
+    }
+    // The opaque workspace covers the window only at rest. Its live preview
+    // comes from the separate output camera, which keeps its full quality.
+    let covered = progress == 0. && !workspace.is_empty();
+    for (mut layers, mut msaa) in &mut viewport {
+        if covered {
+            layers.set_if_neq(RenderLayers::none());
+            msaa.set_if_neq(Msaa::Off);
+        } else {
+            layers.set_if_neq(AvatarViewportCamera::render_layers());
+            msaa.set_if_neq(Msaa::default());
+        }
     }
     let eased = progress * progress;
     for (mut transform, mut visibility, node) in &mut workspace {
@@ -362,6 +376,75 @@ mod tests {
         clippy::indexing_slicing
     )] // tests may panic (AGENTS.md)
     use super::*;
+
+    #[test]
+    fn only_a_fully_covered_viewport_skips_scene_rendering() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<UiState>()
+            .init_resource::<UiViewModel>()
+            .init_resource::<AvatarOutputState>()
+            .add_systems(Update, transition);
+        app.world_mut()
+            .resource_mut::<UiViewModel>()
+            .avatar
+            .is_ready = true;
+        let scene = AvatarViewportCamera::render_layers();
+        let window = app
+            .world_mut()
+            .spawn((
+                AvatarViewportCamera::from_default_transform(Transform::default()),
+                scene.clone(),
+                Msaa::default(),
+            ))
+            .id();
+        let avatar = RenderLayers::layer(vtuber_avatar::AVATAR_RENDER_LAYER);
+        let preview = app
+            .world_mut()
+            .spawn((AvatarOutputCamera, avatar.clone(), Msaa::default()))
+            .id();
+
+        app.update();
+        assert_eq!(app.world().get::<RenderLayers>(window), Some(&scene));
+        app.world_mut().spawn((Workspace, Node::default()));
+        app.update();
+        assert_eq!(
+            app.world().get::<RenderLayers>(window),
+            Some(&RenderLayers::none())
+        );
+        assert_eq!(app.world().get::<Msaa>(window), Some(&Msaa::Off));
+        assert!(app.world().resource::<AvatarOutputState>().is_rendering());
+        assert_eq!(app.world().get::<RenderLayers>(preview), Some(&avatar));
+        assert_eq!(app.world().get::<Msaa>(preview), Some(&Msaa::default()));
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(100));
+        app.world_mut()
+            .resource_mut::<UiState>()
+            .set_controls_open(false);
+        app.update();
+        assert_eq!(app.world().get::<RenderLayers>(window), Some(&scene));
+        assert_eq!(app.world().get::<Msaa>(window), Some(&Msaa::default()));
+        assert!(app.world().resource::<AvatarOutputState>().is_rendering());
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(!app.world().resource::<AvatarOutputState>().is_rendering());
+        assert_eq!(app.world().get::<RenderLayers>(window), Some(&scene));
+        app.world_mut()
+            .resource_mut::<UiState>()
+            .set_controls_open(true);
+        app.update();
+        assert_eq!(app.world().get::<RenderLayers>(window), Some(&scene));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().get::<RenderLayers>(window),
+            Some(&RenderLayers::none())
+        );
+    }
 
     #[test]
     fn ui_state_emit_and_take() {

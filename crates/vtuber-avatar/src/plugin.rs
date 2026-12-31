@@ -269,7 +269,7 @@ fn setup_scene(
         },
         Transform::from_rotation(camera_transform.rotation),
         StandardAvatarLight,
-        RenderLayers::from_layers(&[AVATAR_RENDER_LAYER, VIEWPORT_ONLY_RENDER_LAYER]),
+        AvatarViewportCamera::render_layers(),
     ));
 
     // Camera framing the upper body.
@@ -281,8 +281,16 @@ fn setup_scene(
         }),
         AvatarViewportCamera::from_default_transform(camera_transform),
         camera_transform,
-        RenderLayers::from_layers(&[AVATAR_RENDER_LAYER, VIEWPORT_ONLY_RENDER_LAYER]),
+        AvatarViewportCamera::render_layers(),
     ));
+}
+
+impl AvatarViewportCamera {
+    /// Scene layers visible in the window, including the viewport-only floor.
+    #[must_use]
+    pub fn render_layers() -> RenderLayers {
+        RenderLayers::from_layers(&[AVATAR_RENDER_LAYER, VIEWPORT_ONLY_RENDER_LAYER])
+    }
 }
 
 // Both cameras exist after Startup, before the first rendered frame.
