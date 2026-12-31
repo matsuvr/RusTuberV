@@ -20,6 +20,21 @@ $environment = @{
     CARGO_BUILD_TARGET = 'x86_64-pc-windows-gnullvm'
     CARGO_TARGET_DIR = Join-Path $root 'target/llvm'
 }
+# Explorer does not inherit the CLANG64 PATH used by Cargo. Stage the
+# same runtimes as the package, even when Cargo reuses a cached binary.
+if ($CargoArguments -contains 'build' -or $CargoArguments -contains 'run') {
+    $release = $CargoArguments -contains '--release' -or $CargoArguments -contains '-r'
+    $profileDir = if ($release) { 'release' } else { 'debug' }
+    $outputDir = Join-Path $environment.CARGO_TARGET_DIR "$($environment.CARGO_BUILD_TARGET)/$profileDir"
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+    foreach ($name in 'libc++.dll', 'libunwind.dll') {
+        $source = Get-Item -LiteralPath (Join-Path $bin $name)
+        $destination = Join-Path $outputDir $name
+        if ($source.LastWriteTimeUtc -ne [IO.File]::GetLastWriteTimeUtc($destination)) {
+            Copy-Item -LiteralPath $source.FullName -Destination $destination -Force
+        }
+    }
+}
 # grafton-ndi declares a static link even though the SDK ships a COFF import
 # archive. LLVM accepts its contents, but Rust's GNU target searches for .a.
 # Keep both names in a local SDK copy; never change the installed SDK.
