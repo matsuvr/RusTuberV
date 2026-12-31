@@ -196,9 +196,9 @@ impl HandLandmarkerBuilder {
                     };
                     hand_lib.create(&mut opts, &mut ptr, &mut err)
                 }
-                Abi::V0_10_35 => {
-                    let mut opts = raw::MpHandLandmarkerOptionsV35 {
-                        base_options: sys::compat::MpBaseOptionsV35::new(
+                Abi::Pinned => {
+                    let mut opts = raw::MpHandLandmarkerOptionsPinned {
+                        base_options: sys::compat::MpBaseOptionsPinned::new(
                             buf, buf_count, path, delegate,
                         ),
                         running_mode,

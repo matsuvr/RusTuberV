@@ -18,7 +18,7 @@ use std::path::Path;
 use libloading::Library;
 
 use super::{
-    MpBaseOptions, MpCategories, MpImagePtr, MpImageProcessingOptions, MpLandmarks,
+    MpBaseOptions, MpCategories, MpImageProcessingOptions, MpImagePtr, MpLandmarks,
     MpNormalizedLandmarks, MpRunningMode, MpStatus,
 };
 
@@ -48,11 +48,11 @@ pub struct MpHandLandmarkerOptions {
     pub result_callback: MpHandLandmarkerOptionsResultCallbackFn,
 }
 
-/// `MpHandLandmarkerOptions` as laid out by v0.10.35 (no `file_descriptor`).
+/// `MpHandLandmarkerOptions` for the pinned wheels (no `file_descriptor`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct MpHandLandmarkerOptionsV35 {
-    pub base_options: super::compat::MpBaseOptionsV35,
+pub struct MpHandLandmarkerOptionsPinned {
+    pub base_options: super::compat::MpBaseOptionsPinned,
     pub running_mode: MpRunningMode,
     pub num_hands: c_int,
     pub min_hand_detection_confidence: f32,
@@ -88,9 +88,11 @@ const _: () = {
         [std::mem::offset_of!(MpHandLandmarkerOptions, running_mode) - 72usize];
     ["Offset of field: MpHandLandmarkerOptions::result_callback"]
         [std::mem::offset_of!(MpHandLandmarkerOptions, result_callback) - 96usize];
-    ["Size of MpHandLandmarkerOptionsV35"][size_of::<MpHandLandmarkerOptionsV35>() - 88usize];
-    ["Offset of field: MpHandLandmarkerOptionsV35::running_mode"]
-        [std::mem::offset_of!(MpHandLandmarkerOptionsV35, running_mode) - 56usize];
+    assert!(size_of::<MpHandLandmarkerOptionsPinned>() == super::compat::BASE_SIZE + 32);
+    assert!(
+        std::mem::offset_of!(MpHandLandmarkerOptionsPinned, running_mode)
+            == super::compat::BASE_SIZE
+    );
 };
 
 type CreateFn = unsafe extern "C" fn(

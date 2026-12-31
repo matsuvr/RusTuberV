@@ -174,9 +174,9 @@ impl PoseLandmarkerBuilder {
                     lib.raw
                         .MpPoseLandmarkerCreate(&mut opts, &mut ptr, &mut err)
                 }
-                Abi::V0_10_35 => {
-                    let mut opts = sys::compat::MpPoseLandmarkerOptionsV35 {
-                        base_options: sys::compat::MpBaseOptionsV35::new(
+                Abi::Pinned => {
+                    let mut opts = sys::compat::MpPoseLandmarkerOptionsPinned {
+                        base_options: sys::compat::MpBaseOptionsPinned::new(
                             buf, buf_count, path, delegate,
                         ),
                         running_mode,

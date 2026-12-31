@@ -11,7 +11,11 @@ use crate::error::{Error, Result};
 use crate::sys::{self, Abi};
 
 /// The MediaPipe release this crate's bindings and download table are pinned to.
-pub const MEDIAPIPE_VERSION: &str = "0.10.35";
+pub const MEDIAPIPE_VERSION: &str = if cfg!(target_os = "macos") {
+    "0.10.33"
+} else {
+    "0.10.35"
+};
 
 /// Where the loaded library came from. Reported in diagnostics so a stale cache
 /// is distinguishable from an explicit override.
@@ -108,20 +112,33 @@ fn load() -> Result<Lib> {
         }
     };
 
-    // SAFETY: dlopen runs the library's initialisers. libmediapipe is a normal
-    // shared object with no unusual init behaviour.
-    let raw = unsafe { sys::MpLib::new(source.path()) }.map_err(|e| Error::Load {
+    let load_error = |source_error| Error::Load {
         path: source.path().to_path_buf(),
-        source: e,
-    })?;
+        source: source_error,
+    };
+    // SAFETY: the packaged library is the signed MediaPipe C runtime.
+    let library = unsafe { libloading::Library::new(source.path()) }.map_err(load_error)?;
+    // The macOS wheel exports this symbol in 0.10.33, unlike 0.10.32 and
+    // 0.10.35. The latter two have incompatible BaseOptions layouts.
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: check symbol presence only. Never call or dereference it.
+        unsafe { library.get::<*const std::ffi::c_void>(b"MpTextSummarizerCreate\0") }
+            .map_err(load_error)?;
+    }
+    // SAFETY: the bindings own the library for the lifetime of its symbols.
+    let raw = unsafe { sys::MpLib::from_library(library) }.map_err(load_error)?;
 
+    #[cfg(target_os = "macos")]
+    let abi = Abi::Pinned;
     // See `sys::Abi`: post-rename builds renamed InteractiveSegmenter to
     // ...Legacy, so the symbol's presence dates the library across the one
     // struct-layout change that matters. It is a heuristic on an unrelated
     // symbol, so $MEDIAPIPE_ABI can override it if upstream ever reshuffles
     // those names again.
+    #[cfg(not(target_os = "macos"))]
     let abi = match std::env::var("MEDIAPIPE_ABI").as_deref() {
-        Ok("v0_10_35") => Abi::V0_10_35,
+        Ok("v0_10_35") => Abi::Pinned,
         Ok("renamed") => Abi::Renamed,
         Ok(other) => {
             return Err(Error::Download(format!(
@@ -129,7 +146,7 @@ fn load() -> Result<Lib> {
             )));
         }
         Err(_) if raw.MpInteractiveSegmenterLegacyCreate.is_ok() => Abi::Renamed,
-        Err(_) => Abi::V0_10_35,
+        Err(_) => Abi::Pinned,
     };
 
     Ok(Lib { raw, abi, source })
@@ -191,8 +208,8 @@ const TARGET: Target = Target {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const TARGET: Target = Target {
     lib_file_name: "libmediapipe.dylib",
-    wheel_url: "https://files.pythonhosted.org/packages/aa/c2/439e948d2a9a542498aee5d8fa3fb91ac6f4478be5d502f0c78ca3fb2333/mediapipe-0.10.35-py3-none-macosx_11_0_arm64.whl",
-    wheel_sha256: hex(b"3b31376f34ca3665e34b834565996464cd66c9c91316e914fa7f149c891ce7ac"),
+    wheel_url: "https://files.pythonhosted.org/packages/a7/10/593aa6429e6e2dc309b19761804b7992d61a0ef485339435f164b83c2759/mediapipe-0.10.33-py3-none-macosx_11_0_arm64.whl",
+    wheel_sha256: hex(b"f8dd00affe7d02479cb2e5af8ca5899d2618d6cbc316507a56d41cf62cdbc4d2"),
 };
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]

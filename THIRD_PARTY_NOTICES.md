@@ -111,8 +111,9 @@ Apache-2.0 license text comes from nokhwa.
 adds the MediaPipe Pose Landmarker bindings alongside the existing face tasks;
 the upstream face API is unchanged. The Mac application loads the signed
 library from `Contents/Frameworks`. The Windows MSIX places it beside the executable.
-Both include MediaPipe Tasks 0.10.35 from the SHA-256-verified official PyPI
-wheel and its license in `licenses/MediaPipe-LICENSE.txt`. Runtime downloads
+The Mac application uses MediaPipe Tasks 0.10.33 with its matching C option
+layouts. Windows uses 0.10.35. Both include the runtime from the SHA-256-verified
+official PyPI wheel and its license in `licenses/MediaPipe-LICENSE.txt`. Runtime downloads
 are disabled in this workspace.
 
 ## MyoHub MyoArm anatomical parameters

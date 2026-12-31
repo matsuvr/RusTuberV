@@ -497,9 +497,7 @@ fn image_from_rgb_roundtrips_dimensions() {
     assert_eq!(image.channels(), 3);
 }
 
-/// Reports which ABI was detected, and asserts the two option layouts really do
-/// differ by the 16 bytes that `BaseOptions` grew. The `const` assertions in
-/// `sys::compat` cover the exact offsets at compile time.
+/// Check the option layout against the platform's pinned BaseOptions size.
 #[test]
 fn abi_detection() {
     let lib = mediapipe::loader::lib()
@@ -508,15 +506,16 @@ fn abi_detection() {
 
     use mediapipe::sys;
     assert_eq!(size_of::<sys::MpBaseOptions>(), 72);
-    assert_eq!(size_of::<sys::compat::MpBaseOptionsV35>(), 56);
+    let base_size = if cfg!(target_os = "macos") { 48 } else { 56 };
+    assert_eq!(size_of::<sys::compat::MpBaseOptionsPinned>(), base_size);
     assert_eq!(
         size_of::<sys::MpFaceDetectorOptions>()
-            - size_of::<sys::compat::MpFaceDetectorOptionsV35>(),
-        16
+            - size_of::<sys::compat::MpFaceDetectorOptionsPinned>(),
+        72 - base_size
     );
     assert_eq!(
         size_of::<sys::MpFaceLandmarkerOptions>()
-            - size_of::<sys::compat::MpFaceLandmarkerOptionsV35>(),
-        16
+            - size_of::<sys::compat::MpFaceLandmarkerOptionsPinned>(),
+        72 - base_size
     );
 }

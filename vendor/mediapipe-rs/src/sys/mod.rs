@@ -81,8 +81,8 @@ impl ModelHold {
 /// `MpInteractiveSegmenterLegacy*` and drop the LLM entry points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Abi {
-    /// v0.10.35 and earlier: `BaseOptions` is 56 bytes. See [`compat`].
-    V0_10_35,
+    /// The platform-specific wheel layout. See [`compat`].
+    Pinned,
     /// Post-`75c9711a3`: `BaseOptions` is 72 bytes, matching the generated bindings.
     Renamed,
 }

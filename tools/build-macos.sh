@@ -45,15 +45,17 @@ cp "$NDI_SDK_DIR/NDI SDK License Agreement.pdf" "$resources/licenses/NDI_SDK_LIC
 cp "$NDI_SDK_DIR/lib/macOS/libndi_licenses.txt" "$resources/licenses/"
 cp "$NDI_SDK_DIR/lib/macOS/libndi.dylib" "$frameworks/"
 
-wheel=release/inputs/mediapipe-0.10.35-py3-none-macosx_11_0_arm64.whl
-sha256=3b31376f34ca3665e34b834565996464cd66c9c91316e914fa7f149c891ce7ac
+# The macOS 0.10.35 wheel includes the Clearcut uploader. Keep the wheel
+# and the MediaPipe C option layouts in vendor/mediapipe-rs in sync.
+wheel=release/inputs/mediapipe-0.10.33-py3-none-macosx_11_0_arm64.whl
+sha256=f8dd00affe7d02479cb2e5af8ca5899d2618d6cbc316507a56d41cf62cdbc4d2
 if [[ ! -f "$wheel" ]]; then
-    curl -fsSL "https://files.pythonhosted.org/packages/aa/c2/439e948d2a9a542498aee5d8fa3fb91ac6f4478be5d502f0c78ca3fb2333/${wheel##*/}" -o "$work/mediapipe.whl"
+    curl -fsSL "https://files.pythonhosted.org/packages/a7/10/593aa6429e6e2dc309b19761804b7992d61a0ef485339435f164b83c2759/${wheel##*/}" -o "$work/mediapipe.whl"
     mv "$work/mediapipe.whl" "$wheel"
 fi
 printf '%s  %s\n' "$sha256" "$wheel" | shasum -a 256 -c -
 unzip -p "$wheel" mediapipe/tasks/c/libmediapipe.dylib > "$frameworks/libmediapipe.dylib"
-unzip -p "$wheel" mediapipe-0.10.35.dist-info/licenses/LICENSE > "$resources/licenses/MediaPipe-LICENSE.txt"
+unzip -p "$wheel" mediapipe-0.10.33.dist-info/licenses/LICENSE > "$resources/licenses/MediaPipe-LICENSE.txt"
 
 # Reuse the supplied PNG sizes, resizing only the missing 512px image.
 iconset="$work/RusTuberV.iconset"
