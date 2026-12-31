@@ -663,7 +663,8 @@ pub fn run_composite_inference_worker(
                             }
 
                             let output_replacements_before = output_slot.replacement_count()?;
-                            if !output_slot.publish(observation.clone())? {
+                            let roi = observation.roi;
+                            if !output_slot.publish(observation)? {
                                 update_status(&status, |s| s.record_publish_rejected())?;
                             }
                             let output_replacements_delta = output_slot
@@ -672,7 +673,7 @@ pub fn run_composite_inference_worker(
                             update_status(&status, |s| {
                                 s.record_output_replacements(output_replacements_delta);
                                 s.record_processed(frame.seq, finished_at, elapsed);
-                                s.set_last_roi(Some(observation.roi));
+                                s.set_last_roi(Some(roi));
                                 s.clear_consecutive_errors();
                             })?;
                         }
@@ -805,14 +806,18 @@ pub fn run_pose_worker(
     frame_slot: Arc<LatestSlot<VideoFrame>>,
     output_slot: Arc<LatestSlot<PoseArmFrame>>,
     task: &MediaPipeTaskSource,
-    hand_task: &MediaPipeTaskSource,
+    hand_task: Option<&MediaPipeTaskSource>,
 ) -> InferenceWorkerResult {
     let result = (|| -> Result<InferenceWorkerResult> {
         update_status(&status, |s| {
             s.set_pipeline_info(
-                Some("mediapipe-pose+hand-landmarker".into()),
+                Some(if hand_task.is_some() {
+                    "mediapipe-pose+hand-landmarker".into()
+                } else {
+                    "mediapipe-pose-landmarker".into()
+                }),
                 Some(MediaPipeTask::Pose.sha256().into()),
-                Some(MediaPipeTask::Hand.sha256().into()),
+                hand_task.map(|_| MediaPipeTask::Hand.sha256().into()),
             );
             s.transition_to(InferenceWorkerState::LoadingModel);
         })?;
@@ -862,8 +867,16 @@ pub fn run_pose_worker(
 
                     // Measure inference work, excluding the wait for the next image.
                     let started = Instant::now();
-                    match runtime.infer(&frame) {
-                        Ok(pose) => {
+                    // The latest slot coalesces the two publications when both
+                    // finish before rendering. Never start a second frame clock.
+                    match runtime.infer_progressive(&frame, |pose| {
+                        output_slot.publish(pose)?;
+                        Ok(())
+                    }) {
+                        Ok(None) => {
+                            update_status(&status, |s| s.record_input_skipped(1))?;
+                        }
+                        Ok(Some(pose)) => {
                             let elapsed = started.elapsed();
                             let replacements_before = output_slot.replacement_count()?;
                             if !output_slot.publish(pose)? {
@@ -2453,7 +2466,7 @@ mod tests {
                     frame_slot,
                     output_slot,
                     &MediaPipeTaskSource::Embedded,
-                    &MediaPipeTaskSource::Embedded,
+                    Some(&MediaPipeTaskSource::Embedded),
                 )
             }
         })
@@ -2484,14 +2497,14 @@ mod tests {
         let trace = frame.trace.expect("native inference timing");
         let [start, end] = trace.pose_interval;
         assert!(trace.started_at <= start && start <= end && end <= frame.inference_finished_at);
-        assert_eq!(trace.hand_interval.is_some(), frame.observation.is_some());
+        assert!(frame.observation.is_none() || trace.hand_interval.is_some());
         assert_eq!(
             trace.detected_hands.is_some(),
             trace.hand_interval.is_some()
         );
         if let Some([hand_start, hand_end]) = trace.hand_interval {
             assert!(
-                end <= hand_start
+                trace.started_at <= hand_start
                     && hand_start <= hand_end
                     && hand_end <= frame.inference_finished_at
             );

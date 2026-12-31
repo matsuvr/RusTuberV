@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use mediapipe::{
     Confidence, Delegate, FaceLandmarker, FaceLandmarkerResult, HandLandmarker,
-    HandLandmarkerVideo, Image, IouThreshold, ModelSource, PoseLandmarker, PoseLandmarkerVideo,
-    Size, Timestamp,
+    HandLandmarkerResult, HandLandmarkerVideo, Image, IouThreshold, ModelSource, PoseLandmarker,
+    PoseLandmarkerVideo, Size, Timestamp,
 };
 use vtuber_core::arm_tracking::PoseArmFrame;
 use vtuber_core::{
@@ -19,7 +19,7 @@ use vtuber_core::{
 };
 
 use crate::error::{InferenceError, Result};
-use crate::pose_decode::{decode_hand_result, decode_pose_result};
+use crate::pose_decode::{DecodedPose, decode_hand_result, decode_pose_result};
 use crate::runtime::FaceTrackingInference;
 
 use crate::task::{MediaPipeTask, MediaPipeTaskSource};
@@ -40,30 +40,111 @@ pub fn native_library_source() -> Result<&'static str> {
 
 const MATRIX_AFFINE_EPSILON: f32 = 0.1;
 
-/// MediaPipe Pose plus Hand Landmarker runtimes owned by one inference worker.
-///
-/// Both tasks run on the same camera frame in the same worker: the Pose wrists
-/// side-pair the hands, so splitting them across workers would need frame
-/// reassociation for no benefit.
+// One 30 Hz capture interval for both models, including conversion.
+// Native VIDEO calls cannot be interrupted. A late task retains its own
+// model until it finishes, with no queue behind it.
+const LANDMARK_BUDGET_NS: u64 = 1_000_000_000 / 30;
+
+/// Independent, ordered VIDEO histories for the pose and hand models.
 pub struct MediaPipePoseRuntime {
-    landmarker: PoseLandmarkerVideo,
-    hand_landmarker: HandLandmarkerVideo,
+    pose: LandmarkTask<PoseLandmarkerVideo, DecodedPose>,
+    hand: Option<LandmarkTask<HandLandmarkerVideo, HandLandmarkerResult>>,
+    pool: rayon_core::ThreadPool,
+    person_visible: bool,
     staging: Vec<u8>,
     last_timestamp_ms: Option<i64>,
-    last_hand_timestamp_ms: Option<i64>,
+}
+
+type Timed<T> = (T, [MonoTimeNs; 2]);
+type Completion<M, T> = (M, Timed<Option<Result<T>>>);
+type LandmarkPair = (Timed<DecodedPose>, Option<Timed<HandLandmarkerResult>>);
+
+fn collect_landmarks(
+    visible: &mut bool,
+    pose: Result<Option<Timed<DecodedPose>>>,
+    hands: Option<impl FnOnce() -> Result<Option<Timed<HandLandmarkerResult>>>>,
+    preview: impl FnOnce(&Timed<DecodedPose>) -> Result<()>,
+) -> Result<Option<LandmarkPair>> {
+    let Some(pose) = pose? else { return Ok(None) };
+    let was_visible = *visible;
+    *visible = pose.0.observation.is_some();
+    let hand = if was_visible && *visible && let Some(finish) = hands {
+        preview(&pose)?;
+        finish().ok().flatten()
+    } else {
+        None
+    };
+    Ok(Some((pose, hand)))
+}
+
+struct LandmarkTask<M, T> {
+    idle: Option<M>,
+    sender: std::sync::mpsc::SyncSender<Completion<M, T>>,
+    receiver: std::sync::mpsc::Receiver<Completion<M, T>>,
+}
+
+impl<M: Send + 'static, T: Send + 'static> LandmarkTask<M, T> {
+    fn new(model: M) -> Self {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        Self {
+            idle: Some(model),
+            sender,
+            receiver,
+        }
+    }
+
+    fn start(
+        &mut self,
+        pool: &rayon_core::ThreadPool,
+        deadline: MonoTimeNs,
+        infer: impl FnOnce(&mut M) -> Result<T> + Send + 'static,
+    ) -> bool {
+        // An uncollected result belongs to a past image. Only reclaim the model.
+        let Some(mut model) = self
+            .idle
+            .take()
+            .or_else(|| self.receiver.try_recv().ok().map(|v| v.0))
+        else {
+            return false;
+        };
+        let sender = self.sender.clone();
+        pool.spawn(move || {
+            let start = vtuber_core::monotonic_now();
+            let result = (start < deadline).then(|| infer(&mut model));
+            let _ = sender.send((model, (result, [start, vtuber_core::monotonic_now()])));
+        });
+        true
+    }
+
+    fn finish(&mut self, deadline: MonoTimeNs) -> Result<Option<Timed<T>>> {
+        let remaining = deadline.0.saturating_sub(vtuber_core::monotonic_now().0);
+        let Ok((model, (result, interval @ [_, end]))) = self
+            .receiver
+            .recv_timeout(std::time::Duration::from_nanos(remaining))
+        else {
+            return Ok(None);
+        };
+        self.idle = Some(model);
+        result
+            .filter(|_| end <= deadline)
+            .transpose()
+            .map(|value| value.map(|v| (v, interval)))
+    }
 }
 
 impl MediaPipePoseRuntime {
-    /// Verifies both task bundles and constructs CPU VIDEO-mode landmarkers.
+    /// Verifies the requested bundles and constructs CPU VIDEO-mode landmarkers.
     ///
     /// Each source may be a path or embedded bytes; the bundle is verified by
     /// SHA-256 before any native object is created.
     pub fn from_task_sources(
         pose: &MediaPipeTaskSource,
-        hand: &MediaPipeTaskSource,
+        hand: Option<&MediaPipeTaskSource>,
     ) -> Result<Self> {
         let pose = ModelSource::bytes(MediaPipeTask::Pose.read(pose)?);
-        let hand = ModelSource::bytes(MediaPipeTask::Hand.read(hand)?);
+        let hand = hand
+            .map(|source| MediaPipeTask::Hand.read(source))
+            .transpose()?;
         let landmarker = PoseLandmarker::builder(pose)
             .delegate(Delegate::Cpu)
             .num_poses(std::num::NonZeroU32::new(1).ok_or_else(|| {
@@ -74,87 +155,140 @@ impl MediaPipePoseRuntime {
             .min_tracking_confidence(IouThreshold::HALF)
             .build_for_video()
             .map_err(|error| InferenceError::MediaPipeLoadFailed(error.to_string()))?;
-        let hand_landmarker = HandLandmarker::builder(hand)
-            .delegate(Delegate::Cpu)
-            .num_hands(std::num::NonZeroU32::new(2).ok_or_else(|| {
-                InferenceError::MediaPipeLoadFailed("two-hand configuration is invalid".into())
-            })?)
-            .min_hand_detection_confidence(Confidence::HALF)
-            .min_hand_presence_confidence(Confidence::HALF)
-            .min_tracking_confidence(IouThreshold::HALF)
-            .build_for_video()
-            .map_err(|error| InferenceError::MediaPipeLoadFailed(error.to_string()))?;
+        let hand = hand
+            .map(|bytes| {
+                HandLandmarker::builder(ModelSource::bytes(bytes))
+                    .delegate(Delegate::Cpu)
+                    .num_hands(std::num::NonZeroU32::new(2).ok_or_else(|| {
+                        InferenceError::MediaPipeLoadFailed(
+                            "two-hand configuration is invalid".into(),
+                        )
+                    })?)
+                    .min_hand_detection_confidence(Confidence::HALF)
+                    .min_hand_presence_confidence(Confidence::HALF)
+                    .min_tracking_confidence(IouThreshold::HALF)
+                    .build_for_video()
+                    .map(LandmarkTask::new)
+                    .map_err(|error| InferenceError::MediaPipeLoadFailed(error.to_string()))
+            })
+            .transpose()?;
 
         Ok(Self {
-            landmarker,
-            hand_landmarker,
+            pose: LandmarkTask::new(landmarker),
+            pool: rayon_core::ThreadPoolBuilder::new()
+                .num_threads(if hand.is_some() { 2 } else { 1 })
+                .thread_name(|i| format!("pose-hand-{i}"))
+                .build()
+                .map_err(|error| InferenceError::MediaPipeLoadFailed(error.to_string()))?,
+            hand,
+            person_visible: false,
             staging: Vec::new(),
             last_timestamp_ms: None,
-            last_hand_timestamp_ms: None,
         })
     }
 
     /// Runs one video inference and returns an owned, engine-neutral arm frame.
     ///
     /// The source sequence and capture time come from the camera frame; the
-    /// completion time is retained separately for measurement. The hand task
-    /// shares the same image and only runs when the Pose found a person, since
-    /// its landmarks are attached to the Pose arms.
-    pub fn infer(&mut self, frame: &VideoFrame) -> Result<PoseArmFrame> {
+    /// completion time is retained separately for measurement.
+    /// A missed pose deadline retains the previous render input. A successful
+    /// no-person detection publishes an explicit loss instead.
+    pub fn infer(&mut self, frame: &VideoFrame) -> Result<Option<PoseArmFrame>> {
+        self.infer_progressive(frame, |_| Ok(()))
+    }
+
+    pub(crate) fn infer_progressive(
+        &mut self,
+        frame: &VideoFrame,
+        publish_pose: impl FnOnce(PoseArmFrame) -> Result<()>,
+    ) -> Result<Option<PoseArmFrame>> {
         let started_at = vtuber_core::monotonic_now();
+        let deadline = MonoTimeNs(started_at.0.saturating_add(LANDMARK_BUDGET_NS));
         let timestamp_ms = video_timestamp_ms(frame.captured_at, &mut self.last_timestamp_ms)?;
         let image_data = frame.pixels()?.packed_rgb(&mut self.staging)?;
-        let image = Image::from_rgb(
-            Size {
-                width: frame.width,
-                height: frame.height,
-            },
-            image_data,
-        )
-        .map_err(|error| InferenceError::MediaPipeFrameConversion(error.to_string()))?;
-        let pose_started = vtuber_core::monotonic_now();
-        let result = self
-            .landmarker
-            .detect_for_video(&image, Timestamp::from_millis(timestamp_ms))
-            .map_err(|error| InferenceError::MediaPipeFrameInference(error.to_string()))?;
-        let pose_finished = vtuber_core::monotonic_now();
-        let mut decoded = decode_pose_result(&result)
-            .map_err(|error| InferenceError::MediaPipeOutputContract(error.to_string()))?;
-        let mut trace = vtuber_core::arm_tracking::PoseInferenceTrace {
-            image_size: [frame.width, frame.height],
-            started_at,
-            pose_interval: [pose_started, pose_finished],
-            hand_pending: false,
-            hand_interval: None,
-            detected_hands: None,
-            pose_image: decoded.image,
-            hand_image: [None; 2],
+        let timestamp = Timestamp::from_millis(timestamp_ms);
+        let size = Size {
+            width: frame.width,
+            height: frame.height,
         };
-        if let Some(observation) = decoded.observation.as_mut() {
-            let hand_timestamp_ms =
-                video_timestamp_ms(frame.captured_at, &mut self.last_hand_timestamp_ms)?;
-            let hand_started = vtuber_core::monotonic_now();
-            let hand_result = self
-                .hand_landmarker
-                .detect_for_video(&image, Timestamp::from_millis(hand_timestamp_ms))
+        // Each native Image owns a copy. No task borrows the staging buffer.
+        let image = || {
+            Image::from_rgb(size, image_data)
+                .map_err(|error| InferenceError::MediaPipeFrameConversion(error.to_string()))
+        };
+        let pose_image = image()?;
+        if !self.pose.start(&self.pool, deadline, move |model| {
+            let result = model
+                .detect_for_video(&pose_image, timestamp)
                 .map_err(|error| InferenceError::MediaPipeFrameInference(error.to_string()))?;
-            trace.hand_interval = Some([hand_started, vtuber_core::monotonic_now()]);
+            decode_pose_result(&result)
+                .map_err(|error| InferenceError::MediaPipeOutputContract(error.to_string()))
+        }) {
+            return Ok(None);
+        }
+        let finish_hand = if self.person_visible
+            && let Some(hand) = self.hand.as_mut()
+            && let Ok(hand_image) = image()
+            && hand.start(&self.pool, deadline, move |model| {
+                model
+                    .detect_for_video(&hand_image, timestamp)
+                    .map_err(|error| InferenceError::MediaPipeFrameInference(error.to_string()))
+            })
+        {
+            Some(move || hand.finish(deadline))
+        } else {
+            None
+        };
+        let trace_for = |pose: &DecodedPose, pose_interval, hand_pending| {
+            vtuber_core::arm_tracking::PoseInferenceTrace {
+                image_size: [frame.width, frame.height],
+                started_at,
+                pose_interval,
+                hand_pending,
+                hand_interval: None,
+                detected_hands: None,
+                pose_image: pose.image,
+                hand_image: [None; 2],
+            }
+        };
+        let Some(((mut decoded, pose_interval), hands)) = collect_landmarks(
+            &mut self.person_visible,
+            self.pose.finish(deadline),
+            finish_hand,
+            |(pose, interval)| {
+                publish_pose(PoseArmFrame {
+                    source_seq: frame.seq,
+                    captured_at: frame.captured_at,
+                    inference_finished_at: vtuber_core::monotonic_now(),
+                    trace: Some(trace_for(pose, *interval, true)),
+                    observation: pose.observation,
+                })
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut trace = trace_for(&decoded, pose_interval, false);
+        if let Some((hand_result, interval)) = hands {
+            trace.hand_interval = Some(interval);
             trace.detected_hands = Some(hand_result.hand_landmarks.len());
-            let hands = decode_hand_result(&hand_result, &decoded.wrist_xy)
-                .map_err(|error| InferenceError::MediaPipeOutputContract(error.to_string()))?;
-            trace.hand_image = hands.map(|hand| hand.map(|h| h.wrist_image));
-            let [left, right] = hands.map(|hand| hand.map(|h| h.world));
-            observation.left.hand = left;
-            observation.right.hand = right;
+            if let Some(observation) = decoded.observation.as_mut()
+                && let Ok(hands) = decode_hand_result(&hand_result, &decoded.wrist_xy)
+            {
+                trace.hand_image = hands.map(|hand| hand.map(|h| h.wrist_image));
+                let [left, right] = hands.map(|hand| hand.map(|h| h.world));
+                observation.left.hand = left;
+                observation.right.hand = right;
+            }
         }
         let inference_finished_at = vtuber_core::monotonic_now();
-        Ok(PoseArmFrame {
+        Ok(Some(PoseArmFrame {
             source_seq: frame.seq,
             captured_at: frame.captured_at,
             inference_finished_at,
             trace: Some(trace),
             observation: decoded.observation,
-        })
+        }))
     }
 }
 
@@ -595,6 +729,98 @@ mod tests {
     use super::{MediaPipeTask, matrix_from_column_major, video_timestamp_ms};
     use std::sync::Arc;
     use vtuber_core::{FrameSeq, MonoTimeNs, PixelFormat, VideoFrame};
+
+    #[test]
+    #[ignore = "requires Quint traces"]
+    fn quint_pose_hand() {
+        use super::{DecodedPose, InferenceError, collect_landmarks};
+        use vtuber_core::arm_tracking::{ArmLandmarks, PoseArmObservation, PoseWorldLandmark};
+        let point = PoseWorldLandmark {
+            meters: [0.0; 3],
+            visibility: None,
+            presence: None,
+        };
+        let arm = ArmLandmarks {
+            shoulder: point,
+            elbow: point,
+            wrist: point,
+            hand: None,
+        };
+        crate::quint_replay::traces("pose_hand", |states| {
+            let mut visible = false;
+            for (i, row) in states.iter().skip(1).enumerate() {
+                let event = row["event"].as_str().unwrap();
+                let interval = [MonoTimeNs(i as u64); 2];
+                let observation = (event == "person").then_some(PoseArmObservation {
+                    left: arm,
+                    right: arm,
+                    hips: None,
+                });
+                let pose = match event {
+                    "error" => Err(InferenceError::MediaPipeTimestampOutOfRange),
+                    "late" => Ok(None),
+                    _ => Ok(Some((
+                        DecodedPose {
+                            observation,
+                            image: [None; 2],
+                            wrist_xy: [None; 2],
+                        },
+                        interval,
+                    ))),
+                };
+                let previewed = std::cell::Cell::new(false);
+                let mut waited = false;
+                let hand = row["hand"].as_str().unwrap();
+                let finish = (!matches!(hand, "busy" | "disabled")).then_some(|| {
+                    waited = true;
+                    assert!(previewed.get());
+                    match hand {
+                        "ready" => Ok(Some((Default::default(), interval))),
+                        "error" => Err(InferenceError::MediaPipeTimestampOutOfRange),
+                        _ => Ok(None),
+                    }
+                });
+                let result = collect_landmarks(&mut visible, pose, finish, |(pose, _)| {
+                    assert!(pose.observation.is_some());
+                    previewed.set(true);
+                    Ok(())
+                });
+                assert_eq!(row["previewed"], previewed.get());
+                assert_eq!(row["waited"], waited);
+                assert_eq!(row["visible"], visible);
+                let result = result.ok().flatten();
+                assert_eq!(row["published"], result.is_some());
+                assert_eq!(row["attached"], result.is_some_and(|(_, h)| h.is_some()));
+            }
+        });
+    }
+
+    #[test]
+    fn busy_native_model_never_queues_or_reuses_a_late_result() {
+        use super::LandmarkTask;
+        let pool = rayon_core::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut task = LandmarkTask::new(());
+        let later = MonoTimeNs(vtuber_core::monotonic_now().0 + 5_000_000_000);
+        assert!(task.start(&pool, later, move |_| {
+            rx.recv().unwrap();
+            Ok(1)
+        }));
+        assert!(task.finish(MonoTimeNs(0)).unwrap().is_none());
+        assert!(!task.start(&pool, later, |_| Ok(2)));
+        tx.send(()).unwrap();
+        while !task.start(&pool, later, |_| Ok(3)) {
+            assert!(vtuber_core::monotonic_now() < later);
+            std::thread::yield_now();
+        }
+        assert_eq!(task.finish(later).unwrap().unwrap().0, 3);
+        assert!(task.start(&pool, later, |_| Ok(4)));
+        pool.broadcast(|_| ());
+        assert!(task.finish(MonoTimeNs(0)).unwrap().is_none());
+    }
 
     #[test]
     fn embedded_task_bundle_matches_the_pinned_sha256() {

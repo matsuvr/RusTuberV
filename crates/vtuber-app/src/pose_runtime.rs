@@ -15,18 +15,12 @@ use vtuber_inference::{
     FailureStage, InferenceError, InferenceWorkerResult, InferenceWorkerState, MediaPipeTaskSource,
     SharedStatus, WorkerFailure, run_pose_worker,
 };
-use vtuber_tracking::arm_tracking::{ArmTrackingProfile, ArmTrackingState, step_arm_tracking};
+use vtuber_tracking::arm_tracking::{
+    ArmForecast, ArmTrackingProfile, ArmTrackingState, step_arm_tracking_with_forecast,
+};
 
 use crate::capture_runtime::CaptureRuntime;
 use crate::orchestrator::{Orchestrator, OrchestratorError};
-
-/// The Hand Landmarker world landmarks written to the debug CSV.
-///
-/// The whole hand is logged rather than only the three points the palm plane
-/// is built from, because the four finger chains are landmarks 5 through 20
-/// and a middle-finger gesture cannot be diagnosed from the palm alone.
-#[cfg(debug_assertions)]
-const DEBUG_HAND_LANDMARKS: std::ops::RangeInclusive<usize> = 0..=20;
 
 /// Owns the Pose worker and the pure observed-arm tracking state.
 #[derive(Resource)]
@@ -39,15 +33,27 @@ pub struct PoseRuntime {
     tracking: ArmTrackingState,
     profile: ArmTrackingProfile,
     task_path: std::path::PathBuf,
-    hand_task_path: std::path::PathBuf,
+    hand_task_path: Option<std::path::PathBuf>,
     output_generation: u64,
     held_frame: Option<PoseArmFrame>,
     last_avatar_generation: AvatarGeneration,
     observations_after: MonoTimeNs,
     power: vtuber_platform::PowerState,
-    /// Debug-build raw observation log, opened lazily on the first frame.
-    #[cfg(debug_assertions)]
-    debug_log: Option<std::fs::File>,
+}
+
+// A 30 Hz camera and a 60 Hz display can repeatedly miss each other by
+// a fraction of a millisecond. Open a short notification window only when
+// the next camera image is already in flight and Pose is about to finish.
+fn pose_window(previous_cost: u64, age: Option<u64>) -> std::time::Duration {
+    const WINDOW_NS: u64 = 2_000_000;
+    const DISPLAY_NS: u64 = 1_000_000_000 / 60;
+    let Some(age) = age else {
+        return std::time::Duration::ZERO;
+    };
+    if previous_cost.abs_diff(age) > WINDOW_NS {
+        return std::time::Duration::ZERO;
+    }
+    std::time::Duration::from_nanos(WINDOW_NS.min(DISPLAY_NS.saturating_sub(age)))
 }
 
 impl PoseRuntime {
@@ -73,18 +79,26 @@ impl PoseRuntime {
                 .join("assets")
                 .join("models")
                 .join(vtuber_inference::MediaPipeTask::Pose.file()),
-            hand_task_path: project_root
-                .join("assets")
-                .join("models")
-                .join(vtuber_inference::MediaPipeTask::Hand.file()),
+            hand_task_path: Some(
+                project_root
+                    .join("assets")
+                    .join("models")
+                    .join(vtuber_inference::MediaPipeTask::Hand.file()),
+            ),
             output_generation: 0,
             held_frame: None,
             last_avatar_generation: AvatarGeneration::default(),
             observations_after: MonoTimeNs(0),
             power: vtuber_platform::power_state(),
-            #[cfg(debug_assertions)]
-            debug_log: None,
         }
+    }
+
+    /// Tracks the arms through the wrists without loading a hand model.
+    #[must_use]
+    pub fn pose_only(project_root: std::path::PathBuf) -> Self {
+        let mut pose = Self::new(project_root);
+        pose.hand_task_path = None;
+        pose
     }
 
     /// Returns the capacity-one slot the camera writes Pose frames into.
@@ -163,12 +177,22 @@ impl PoseRuntime {
             return Ok(());
         }
         let task = MediaPipeTaskSource::from_packaged_path(self.task_path.clone());
-        let hand_task = MediaPipeTaskSource::from_packaged_path(self.hand_task_path.clone());
+        let hand_task = self
+            .hand_task_path
+            .clone()
+            .map(MediaPipeTaskSource::from_packaged_path);
         let status = Arc::clone(&self.status);
         let frame_slot = Arc::clone(&self.frame_slot);
         let output_slot = Arc::clone(&self.output_slot);
         let worker = WorkerHandle::spawn("pose-worker", move |stop| {
-            run_pose_worker(stop, status, frame_slot, output_slot, &task, &hand_task)
+            run_pose_worker(
+                stop,
+                status,
+                frame_slot,
+                output_slot,
+                &task,
+                hand_task.as_ref(),
+            )
         });
         // The status lock is not held across the spawn: the worker publishes its
         // own state as soon as it runs.
@@ -266,6 +290,7 @@ impl PoseRuntime {
         &mut self,
         generation: AvatarGeneration,
         now: MonoTimeNs,
+        forecast: Option<[ArmForecast; 2]>,
     ) -> Option<ArmControlFrame> {
         let power = vtuber_platform::power_state();
         if power != self.power {
@@ -279,7 +304,43 @@ impl PoseRuntime {
             self.last_avatar_generation = generation;
             self.invalidate_session(now);
         }
-        let output = match self.output_slot.try_read_after(self.output_generation) {
+        let mut now = now;
+        let read = self
+            .output_slot
+            .try_read_after(self.output_generation)
+            .and_then(|ready| {
+                if ready.is_some() {
+                    return Ok(ready);
+                }
+                let Some(last) = self.held_frame.as_ref() else {
+                    return Ok(None);
+                };
+                let Some(trace) = last.trace else {
+                    return Ok(None);
+                };
+                let [_, finished] = trace.pose_interval;
+                let cost = finished.0.saturating_sub(last.captured_at.0);
+                let Some(ReadResult::New { value: image, .. }) =
+                    self.frame_slot.try_read_after(0)?
+                else {
+                    return Ok(None);
+                };
+                let age = (image.seq.0 > last.source_seq.0 && image.captured_at > last.captured_at)
+                    .then(|| now.0.checked_sub(image.captured_at.0))
+                    .flatten();
+                let window = pose_window(cost, age);
+                if window.is_zero() {
+                    return Ok(None);
+                }
+                // The first notification wins, including a preview. Never wait
+                // for fingers, loop on a late result, or restart a timed-out job.
+                let output = self
+                    .output_slot
+                    .wait_read_after(self.output_generation, window)?;
+                now = monotonic_now();
+                Ok(output)
+            });
+        let output = match read {
             Ok(output) => output,
             Err(error) => {
                 self.held_frame = None;
@@ -294,8 +355,6 @@ impl PoseRuntime {
         {
             self.output_generation = generation;
             if frame.captured_at >= self.observations_after {
-                #[cfg(debug_assertions)]
-                log_pose_frame(&frame, &mut self.debug_log);
                 self.held_frame = Some(frame);
             }
         }
@@ -306,8 +365,13 @@ impl PoseRuntime {
             self.held_frame = None;
         }
         let profile = self.profile;
-        let (next, control) =
-            step_arm_tracking(&self.tracking, self.held_frame.as_ref(), now, &profile);
+        let (next, control) = step_arm_tracking_with_forecast(
+            &self.tracking,
+            self.held_frame.as_ref(),
+            now,
+            &profile,
+            forecast,
+        );
         self.tracking = next;
         control
     }
@@ -324,115 +388,6 @@ impl Default for PoseRuntime {
     fn default() -> Self {
         Self::new(std::path::PathBuf::from("."))
     }
-}
-
-/// Debug-build trace of every decoded Pose frame.
-///
-/// Records at `info!` so it is visible without changing the log filter, and
-/// appends the raw world landmarks to `mediapipe_pose_debug.csv` next to the
-/// working directory. Comparing those rows with `propagation_debug.log` frame
-/// by frame separates a bad MediaPipe observation from a tracking reaction:
-/// each row is `seq,captured_ns,side,role,x,y,z,visibility,presence,handedness`
-/// with one row per shoulder/elbow/wrist, one per Hand Landmarker landmark as
-/// `hand_NN`, and a handedness row per side. The handedness column is the
-/// left/right label confidence, not a detection quality, so it is logged for
-/// diagnosis only and never gates tracking.
-#[cfg(debug_assertions)]
-fn log_pose_frame(frame: &PoseArmFrame, file: &mut Option<std::fs::File>) {
-    use std::fmt::Write as _;
-    use std::io::Write as _;
-    if file.is_none()
-        && let Ok(mut handle) = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open("mediapipe_pose_debug.csv")
-    {
-        let _ = writeln!(
-            handle,
-            "seq,captured_ns,side,role,x,y,z,visibility,presence,handedness"
-        );
-        *file = Some(handle);
-    }
-    let handedness = |arm: &vtuber_core::arm_tracking::ArmLandmarks| {
-        arm.hand.and_then(|hand| hand.handedness_score)
-    };
-    match &frame.observation {
-        Some(observation) => bevy::log::info!(
-            target: "palm_trace",
-            "pose seq={} captured_ns={} left_handedness={:?} right_handedness={:?}",
-            frame.source_seq.0,
-            frame.captured_at.0,
-            handedness(&observation.left),
-            handedness(&observation.right),
-        ),
-        None => {
-            bevy::log::info!(
-                target: "palm_trace",
-                "pose seq={} no_person",
-                frame.source_seq.0,
-            );
-            if let Some(file) = file.as_mut() {
-                let _ = writeln!(file, "{},{}", frame.source_seq.0, frame.captured_at.0);
-            }
-            return;
-        }
-    }
-    let Some(file) = file.as_mut() else {
-        return;
-    };
-    let Some(observation) = &frame.observation else {
-        return;
-    };
-    let number =
-        |value: Option<f32>| value.map_or_else(|| "-".to_string(), |value| format!("{value:.4}"));
-    let mut rows = String::new();
-    for (side, arm) in [("L", &observation.left), ("R", &observation.right)] {
-        for (role, point) in [
-            ("shoulder", &arm.shoulder),
-            ("elbow", &arm.elbow),
-            ("wrist", &arm.wrist),
-        ] {
-            let [x, y, z] = point.meters;
-            let _ = writeln!(
-                rows,
-                "{},{},{side},{role},{x:.4},{y:.4},{z:.4},{},{},-",
-                frame.source_seq.0,
-                frame.captured_at.0,
-                number(point.visibility),
-                number(point.presence),
-            );
-        }
-        let _ = writeln!(
-            rows,
-            "{},{},{side},hand,-,-,-,-,-,{}",
-            frame.source_seq.0,
-            frame.captured_at.0,
-            number(arm.hand.and_then(|hand| hand.handedness_score)),
-        );
-        // The Hand Landmarker world points, so the observed palm normal and every
-        // finger's flexion can be recomputed offline against the avatar trace.
-        // Landmarks 0, 5, and 17 give the palm plane; 5 through 20 are the four
-        // finger chains, so these same rows also settle whether a standalone
-        // middle finger was ever observed.
-        if let Some(hand) = arm.hand {
-            for landmark in DEBUG_HAND_LANDMARKS {
-                let Some(point) = hand.landmarks.get(landmark) else {
-                    continue;
-                };
-                let [x, y, z] = point.meters;
-                let _ = writeln!(
-                    rows,
-                    "{},{},{side},hand_{landmark:02},{x:.4},{y:.4},{z:.4},{},{},-",
-                    frame.source_seq.0,
-                    frame.captured_at.0,
-                    number(point.visibility),
-                    number(point.presence),
-                );
-            }
-        }
-    }
-    let _ = file.write_all(rows.as_bytes());
 }
 
 /// Applies the persisted arm-tracking switch at startup.
@@ -515,6 +470,7 @@ pub fn read_pose_output_system(
     lifecycle: Res<vtuber_avatar::AvatarLifecycle>,
     mut pose: ResMut<PoseRuntime>,
     mut tracked: ResMut<TrackedArmControl>,
+    limbs: Res<vtuber_avatar::UpperLimbState>,
 ) {
     if !pose.enabled() || !pose.is_running() {
         tracked.frame = None;
@@ -523,7 +479,7 @@ pub fn read_pose_output_system(
     }
     let generation = lifecycle.current_generation();
     tracked.frame = pose
-        .read_latest(generation, monotonic_now())
+        .read_latest(generation, monotonic_now(), limbs.arm_forecast(generation))
         .map(vtuber_tracking::gesture_safety::suppress_isolated_middle_extension);
     tracked.generation = tracked.frame.as_ref().map(|_| generation);
 }
@@ -554,13 +510,34 @@ pub(super) mod tests {
     use super::*;
     use vtuber_camera::device::{CameraDescriptor, CameraRequest};
 
+    #[test]
+    fn an_imminent_pose_can_only_spend_the_rest_of_this_tick() {
+        assert!(pose_window(13_000_000, None).is_zero());
+        assert!(pose_window(13_000_000, Some(7_000_000)).is_zero());
+        assert!(pose_window(18_000_000, Some(17_000_000)).is_zero());
+        assert_eq!(pose_window(13_000_000, Some(12_000_000)).as_micros(), 2_000);
+        assert_eq!(pose_window(15_000_000, Some(16_000_000)).as_micros(), 666);
+    }
+
+    #[test]
+    #[ignore = "requires Quint traces"]
+    fn quint_pose_handoff() {
+        use crate::quint_replay::{number, traces};
+        traces("pose_handoff", |states| {
+            for row in states {
+                let cost = number(&row["cost"]) as u64 * 1_000;
+                let age = (row["event"] == "flight").then(|| number(&row["age"]) as u64 * 1_000);
+                assert_eq!(
+                    pose_window(cost, age).as_micros(),
+                    number(&row["budget"]) as u128
+                );
+            }
+        });
+    }
+
     pub(crate) fn replay_observation_age(states: &[serde_json::Value]) {
         use crate::quint_replay::number;
         let mut pose = PoseRuntime::default();
-        #[cfg(debug_assertions)]
-        {
-            pose.debug_log = Some(tempfile::tempfile().unwrap());
-        }
         let mut base = 0_i64;
         let mut generation = 0;
         for row in states {
@@ -579,7 +556,7 @@ pub(super) mod tests {
                 };
                 assert!(pose.output_slot.publish(frame).unwrap());
             }
-            let _ = pose.read_latest(AvatarGeneration(generation), now);
+            let _ = pose.read_latest(AvatarGeneration(generation), now, None);
             let held = pose.tracking_sample().1;
             let seq = number(&row["heldSeq"]);
             assert_eq!(
@@ -671,14 +648,14 @@ pub(super) mod tests {
         pose.output_slot.publish(frame).expect("slot access");
         pose.power.generation = pose.power.generation.wrapping_sub(1);
         assert!(
-            pose.read_latest(AvatarGeneration::default(), MonoTimeNs(200))
+            pose.read_latest(AvatarGeneration::default(), MonoTimeNs(200), None)
                 .is_none()
         );
         assert!(pose.held_frame.is_none());
         // A CPU inference started before suspend can complete after resume.
         pose.output_slot.publish(frame).expect("slot access");
         assert!(
-            pose.read_latest(AvatarGeneration::default(), MonoTimeNs(210))
+            pose.read_latest(AvatarGeneration::default(), MonoTimeNs(210), None)
                 .is_none()
         );
         assert!(pose.held_frame.is_none());
@@ -719,13 +696,9 @@ pub(super) mod tests {
     #[test]
     fn pose_session_reset_waits_for_new_capture_and_never_relabels_a_held_frame() {
         let mut pose = PoseRuntime::default();
-        #[cfg(debug_assertions)]
-        {
-            pose.debug_log = Some(tempfile::tempfile().unwrap());
-        }
         let first = AvatarGeneration(1);
         let second = AvatarGeneration(2);
-        assert!(pose.read_latest(first, MonoTimeNs(10)).is_none());
+        assert!(pose.read_latest(first, MonoTimeNs(10), None).is_none());
         let frame = PoseArmFrame {
             source_seq: vtuber_core::FrameSeq(7),
             captured_at: MonoTimeNs(11),
@@ -734,13 +707,15 @@ pub(super) mod tests {
             observation: None,
         };
         assert!(pose.output_slot.publish(frame).expect("slot access"));
-        let control = pose.read_latest(first, MonoTimeNs(13)).unwrap();
+        let control = pose.read_latest(first, MonoTimeNs(13), None).unwrap();
         assert_eq!(control.source_seq, frame.source_seq);
         assert_eq!(
-            pose.read_latest(first, MonoTimeNs(14)).unwrap().captured_at,
+            pose.read_latest(first, MonoTimeNs(14), None)
+                .unwrap()
+                .captured_at,
             frame.captured_at
         );
-        assert!(pose.read_latest(second, MonoTimeNs(15)).is_none());
+        assert!(pose.read_latest(second, MonoTimeNs(15), None).is_none());
         // An old camera frame finishes after the replacement reset.
         assert!(
             pose.output_slot
@@ -750,7 +725,7 @@ pub(super) mod tests {
                 })
                 .expect("slot access")
         );
-        assert!(pose.read_latest(second, MonoTimeNs(17)).is_none());
+        assert!(pose.read_latest(second, MonoTimeNs(17), None).is_none());
         assert!(
             pose.output_slot
                 .publish(PoseArmFrame {
@@ -759,10 +734,10 @@ pub(super) mod tests {
                 })
                 .expect("slot access")
         );
-        assert!(pose.read_latest(second, MonoTimeNs(19)).is_some());
+        assert!(pose.read_latest(second, MonoTimeNs(19), None).is_some());
 
         pose.recalibrate();
-        assert!(pose.read_latest(second, monotonic_now()).is_none());
+        assert!(pose.read_latest(second, monotonic_now(), None).is_none());
         let captured_at = monotonic_now();
         assert!(
             pose.output_slot
@@ -772,9 +747,9 @@ pub(super) mod tests {
                 })
                 .expect("slot access")
         );
-        assert!(pose.read_latest(second, monotonic_now()).is_some());
+        assert!(pose.read_latest(second, monotonic_now(), None).is_some());
         pose.stop().unwrap();
-        assert!(pose.read_latest(second, monotonic_now()).is_none());
+        assert!(pose.read_latest(second, monotonic_now(), None).is_none());
     }
 
     #[test]
@@ -827,7 +802,7 @@ pub(super) mod tests {
                     input,
                     output,
                     &task,
-                    &MediaPipeTaskSource::Embedded,
+                    Some(&MediaPipeTaskSource::Embedded),
                 )
             })
             .unwrap(),

@@ -11,6 +11,7 @@ description = "Model loading, Rust preprocessing, and native MediaPipe inference
 [dependencies]
 vtuber-core = { path = "../vtuber-core" }
 mediapipe = { workspace = true }
+rayon-core = "1.13"
 tract-tflite = "=0.23.8"
 tract-onnx = { version = "=0.23.8", optional = true }
 tract-core = { version = "=0.23.8", optional = true }

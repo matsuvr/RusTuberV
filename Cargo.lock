@@ -6963,6 +6963,7 @@ dependencies = [
  "anyhow",
  "hex",
  "mediapipe",
+ "rayon-core",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
