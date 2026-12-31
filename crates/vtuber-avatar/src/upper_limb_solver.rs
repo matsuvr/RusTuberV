@@ -516,7 +516,7 @@ struct NeutralPose {
     wrist: Vec3,
     elbow: Vec3,
     palm: Option<PalmBasis>,
-    shoulder_margins: [f32; 27],
+    shoulder_margins: crate::joint_limits::ShoulderMargins,
 }
 
 // A squared residual gives a cubic restoring force near the stop. It
@@ -531,8 +531,8 @@ fn end_range(margin: f32, band: f32) -> f64 {
 fn joint_resistance(
     state: ArmJoints,
     rest: ArmJoints,
-    margins: [f32; 27],
-    rest_margins: [f32; 27],
+    margins: crate::joint_limits::ShoulderMargins,
+    rest_margins: crate::joint_limits::ShoulderMargins,
 ) -> impl Iterator<Item = f64> {
     use vtuber_core::arm_tracking::WRIST_BEND_LIMIT_RAD;
     let [_, lift, axial, elbow, _, flex, dev, ..] = state.angles;
@@ -1133,7 +1133,7 @@ impl PreparedProblem<'_> {
             self.contact_offset() + length * lookahead,
         )?;
         evaluation.clearance = margins.iter().copied().fold(f32::INFINITY, f32::min);
-        let mut constraints = Vec::with_capacity(margins.len() + 2 * 27);
+        let mut constraints = Vec::with_capacity(margins.len() + 2 * crate::joint_limits::SHOULDER_MARGINS);
         // Solve on the positive side of the same rounding allowance used
         // by path admission. Spending that allowance as penetration here
         // leaves no representable interval for the next contact motion.

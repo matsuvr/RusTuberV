@@ -360,8 +360,13 @@ mod tests {
         let mut path = crate::upper_limb_path::JointPath::default();
         path.current = pose;
         path.body = Some(curve.from.clone());
-        path.plan(&problem, pose, &std::sync::atomic::AtomicBool::new(false))
-            .unwrap();
+        path.plan(
+            &problem,
+            pose,
+            pose,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
         while path.busy() {
             path.advance(&problem, pose, 1.0 / 60.0).unwrap();
         }

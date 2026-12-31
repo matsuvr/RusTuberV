@@ -1441,18 +1441,24 @@ async fn prepare_step(input: SolveInput) -> PreparedStep {
         && unfinished(seed, next, status))
     .then_some(next);
     if matches!(status, SolveStatus::Feasible { .. }) {
-        for ((((arm, start), predicted), camera), step) in next
+        // A required contact restoration takes precedence over inertia.
+        for (arm, (start, prediction)) in next.iter_mut().zip(anchor.into_iter().zip(coast)) {
+            if prediction.is_some() && *arm == start {
+                *arm = prediction;
+            }
+        }
+    }
+    if matches!(status, SolveStatus::Feasible { .. })
+        && (next != path.current || body_curve.as_ref().is_some_and(|c| !c.from.same(&c.to)))
+    {
+        let mut smoothed = next;
+        for (((arm, start), camera), step) in smoothed
             .iter_mut()
             .zip(anchor)
-            .zip(coast)
             .zip(fit.goals.into_iter().zip(fit.chains))
             .zip(display_step)
         {
-            // A required contact restoration takes precedence over inertia.
-            if predicted.is_some() && *arm == start {
-                *arm = predicted;
-            } else if let (Some(solved), Some(from), (Some(goal), Some(chain))) =
-                (arm, start, camera)
+            if let (Some(solved), Some(from), (Some(goal), Some(chain))) = (arm, start, camera)
                 && goal.view_axis.is_some()
                 && path.transition_seconds.is_none()
             {
@@ -1460,15 +1466,11 @@ async fn prepare_step(input: SolveInput) -> PreparedStep {
                 *solved = from.smooth_output(*solved, step, goal.reach_priority(chain));
             }
         }
-    }
-    if matches!(status, SolveStatus::Feasible { .. })
-        && (next != path.current || body_curve.as_ref().is_some_and(|c| !c.from.same(&c.to)))
-    {
         if started.elapsed() >= std::time::Duration::from_millis(1) {
             bevy::tasks::futures_lite::future::yield_now().await;
         }
         path.route_seq = source_seq;
-        let admitted = path.plan(&problem, next, &search_obsolete);
+        let admitted = path.plan(&problem, next, smoothed, &search_obsolete);
         match admitted {
             Err(error) => {
                 status = error;
@@ -1577,7 +1579,7 @@ mod tests {
                 let mut last = wrist(path.current);
                 let end = wrist(target);
                 let stride = last.distance(end) / ticks as f32;
-                assert!(path.plan(&problem, target, &obsolete).unwrap());
+                assert!(path.plan(&problem, target, target, &obsolete).unwrap());
                 path.retime([true, false], [1.0, 0.0]);
                 for _ in 0..ticks {
                     path.advance(&problem, target, dt).unwrap();
@@ -1809,10 +1811,15 @@ mod tests {
                     joints.angles[5] = crate::upper_limb::BOUNDS[5].1;
                     joints.angles[6] = crate::upper_limb::BOUNDS[6].1;
                     assert!(joints.forward(&chain).is_none());
+                } else if candidate == 4 {
+                    joints = crate::upper_limb::tests::raised_elbow();
                 } else {
                     assert_eq!(joints.forward(&chain).unwrap().joint_margin < 0.0, outside);
                 }
-                assert_eq!(row["admitted"], problem.feasible(&eval) && joints.valid());
+                let valid = joints
+                    .forward(&chain)
+                    .is_some_and(|arm| arm.joint_margin >= 0.0);
+                assert_eq!(row["admitted"], problem.feasible(&eval) && valid);
                 state.path.current = [Some(joints), None];
                 let contact_status = if number(&row["clearance"]) < 0 {
                     SolveStatus::BlockedPath

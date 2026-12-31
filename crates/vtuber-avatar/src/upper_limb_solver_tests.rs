@@ -448,9 +448,14 @@ fn uncrossing_can_catch_up_only_while_the_wrist_moves_outward() {
 fn end_range_cost_rises_progressively_and_releases_on_return() {
     let rest = state(0.9, 1.2, -0.3, 0.6);
     let cost = |pose, margin| {
-        joint_resistance(pose, rest, [margin; 27], [1.0; 27])
-            .map(|r| r * r)
-            .sum::<f64>()
+        joint_resistance(
+            pose,
+            rest,
+            [margin; crate::joint_limits::SHOULDER_MARGINS],
+            [1.0; crate::joint_limits::SHOULDER_MARGINS],
+        )
+        .map(|r| r * r)
+        .sum::<f64>()
     };
     assert_eq!(cost(rest, 0.5), 0.0);
     assert!(cost(rest, 0.0) > 2.0 * cost(rest, 0.1));

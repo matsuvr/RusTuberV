@@ -52,7 +52,7 @@ pub(crate) struct PalmBasis {
 #[derive(Clone, Debug)]
 pub(crate) struct ArmCandidate {
     pub joint_margin: f32,
-    pub joint_margins: [f32; 27],
+    pub joint_margins: crate::joint_limits::ShoulderMargins,
     pub resolved: ResolvedArmPose,
     pub shoulder: Vec3,
     pub elbow: Vec3,
@@ -125,7 +125,9 @@ impl ArmJoints {
         let rise = (e1 - e) * (Self::reach_scale(priority) / Self::REACH_SCALE);
         let swing = |elevation: f32| {
             let (sin, cos) = elevation.sin_cos();
-            Vec3::new(rise, dp * sin, a1 - a + dp * (1.0 - cos)).length()
+            // R_y(-s*p) R_z(s*e) R_y(s*(p-a)): the two plane
+            // rotations contribute opposite spins along the humerus.
+            Vec3::new(rise, dp * sin, a1 - a - dp * (1.0 - cos)).length()
         };
         // Neither the plane change nor the twist gains speed from a lift.
         (Self::REACH_SCALE * swing(e).max(swing(e1)))
@@ -270,7 +272,10 @@ impl ArmJoints {
     }
 
     /// Check the joint domain without constructing hand/finger poses or skin motions.
-    pub fn joint_domain(self, chain: &ArmChainBinding) -> Option<([f32; 27], f32)> {
+    pub fn joint_domain(
+        self,
+        chain: &ArmChainBinding,
+    ) -> Option<(crate::joint_limits::ShoulderMargins, f32)> {
         let (upper, girdle) = self.shoulder_frame(chain)?;
         crate::joint_limits::shoulder_margins(chain, girdle.rotation, upper)
     }
@@ -551,6 +556,14 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn raised_elbow() -> ArmJoints {
+        let degrees: [f32; 9] = [81.0, 143.1, -43.4, 75.8, 24.8, -7.3, -8.3, 6.3, 7.2];
+        ArmJoints {
+            angles: degrees.map(f32::to_radians),
+            rest_curl: 0.0,
+        }
+    }
+
     pub fn state(p: f32, e: f32, a: f32, f: f32) -> ArmJoints {
         let [sp, se, ..] = crate::girdle::rhythm(p, e);
         let mut state = ArmJoints {
@@ -597,6 +610,21 @@ pub(crate) mod tests {
             let mut turn = start;
             turn.angles[i] += 0.5;
             assert_eq!(start.reach_travel(turn, 0.0), start.reach_travel(turn, 1.0));
+        }
+    }
+
+    #[test]
+    fn opposing_plane_and_axial_changes_add_at_high_elevation() {
+        let start = state(0.75, 2.4, 0.35, 1.0);
+        let mut target = state(0.97, 2.4, 0.13, 1.0);
+        let budget = crate::upper_limb_solver::MAX_STEP_RADIANS;
+        assert!(start.travel_to(target) > budget);
+        target.limit_step(start, budget);
+        for side in [ArmSide::Left, ArmSide::Right] {
+            let binding = chain(side);
+            let rotation = |q: ArmJoints| q.shoulder_frame(&binding).unwrap().0;
+            let turn = rotation(start).angle_between(rotation(target));
+            assert!(turn > budget && turn * ArmJoints::REACH_SCALE <= budget + 1e-6);
         }
     }
 

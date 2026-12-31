@@ -145,6 +145,7 @@ pub(crate) fn connect(
     problem: &Problem<'_>,
     from: [Option<ArmJoints>; 2],
     to: [Option<ArmJoints>; 2],
+    smoothed: [Option<ArmJoints>; 2],
     obsolete: &std::sync::atomic::AtomicBool,
 ) -> Result<Vec<Waypoint>, SolveStatus> {
     let space = Space {
@@ -154,6 +155,19 @@ pub(crate) fn connect(
         obsolete,
     };
     let start = coordinates(from, 0.0);
+    // Independent damping can undo the coupled correction that cleared a
+    // contact. Only use it for a complete, certified sweep. Backtracking
+    // must follow the solver's direction, including its body motion.
+    if smoothed != to {
+        let preferred = Space {
+            to: smoothed,
+            ..space
+        };
+        let end = coordinates(smoothed, 1.0);
+        if preferred.clear(start, end) {
+            return Ok(vec![preferred.pose(end)]);
+        }
+    }
     let goal = coordinates(to, 1.0);
     if space.clear(start, goal) {
         return Ok(vec![space.pose(goal)]);

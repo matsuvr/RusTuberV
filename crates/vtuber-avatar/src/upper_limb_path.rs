@@ -104,11 +104,13 @@ impl JointPath {
         &mut self,
         problem: &Problem<'_>,
         target: [Option<ArmJoints>; 2],
+        smoothed: [Option<ArmJoints>; 2],
         obsolete: &std::sync::atomic::AtomicBool,
     ) -> Result<bool, SolveStatus> {
-        let route = crate::upper_limb_planner::connect(problem, self.current, target, obsolete)?;
+        let route =
+            crate::upper_limb_planner::connect(problem, self.current, target, smoothed, obsolete)?;
         let complete = route.last().is_some_and(|(pose, body)| {
-            *pose == target
+            (*pose == target || *pose == smoothed)
                 && match (body, problem.body_curve) {
                     (Some(body), Some(curve)) => body.same(&curve.to),
                     (None, None) => true,
@@ -526,8 +528,9 @@ mod tests {
     #[ignore = "generated Quint ITF traces"]
     fn quint_arm_path() {
         use crate::quint_tests::replay::{number, traces};
+        let binding = chain(ArmSide::Left);
         let problem = Problem {
-            chains: [None, None],
+            chains: [Some(&binding), None],
             goals: [None, None],
             geometry: &Default::default(),
             body: &Default::default(),
@@ -540,18 +543,22 @@ mod tests {
             let first = &states[0];
             let from = pose(number(&first["startAngle"]));
             let to = pose(number(&first["endAngle"]));
+            let solved = pose(number(&first["solvedAngle"]));
+            let preferred = if first["smoothClear"].as_bool().unwrap() {
+                pose(0)
+            } else {
+                [Some(crate::upper_limb::tests::raised_elbow()), None]
+            };
             let mut path = JointPath {
                 current: from,
-                segment: Some(Segment {
-                    from,
-                    to,
-                    elapsed: 0.0,
-                    duration: 1.0,
-                    eased: first["eased"].as_bool().unwrap(),
-                    body: None,
-                }),
+                transition_seconds: first["eased"].as_bool().unwrap().then_some(1.0),
                 ..Default::default()
             };
+            let obsolete = std::sync::atomic::AtomicBool::new(true);
+            assert!(path.plan(&problem, solved, preferred, &obsolete).unwrap());
+            let segment = path.segment.as_mut().unwrap();
+            assert_eq!(segment.to, to);
+            segment.duration = 1.0;
             for row in states {
                 if path.busy() {
                     path.advance(&problem, to, number(&row["delta"]) as f32 / 8.0)
@@ -918,6 +925,7 @@ mod tests {
                 .plan(
                     &problem,
                     [Some(b), None],
+                    [Some(b), None],
                     &std::sync::atomic::AtomicBool::new(true)
                 )
                 .unwrap()
@@ -951,6 +959,7 @@ mod tests {
             &bilateral,
             from,
             to,
+            to,
             &std::sync::atomic::AtomicBool::new(false),
         )
         .unwrap();
@@ -970,6 +979,7 @@ mod tests {
                 .plan(
                     &problem,
                     [Some(b), None],
+                    [Some(b), None],
                     &std::sync::atomic::AtomicBool::new(false),
                 )
                 .unwrap();
@@ -982,12 +992,23 @@ mod tests {
         }
         assert_eq!(planned.current, [Some(b), None]);
         let near = state(0.08, 0.72, -0.21, 0.81);
+        // A blocked damped sweep must not stall a clear solver step.
+        let mut corrected = path.clone();
+        let solved = [Some(near), None];
+        let obsolete = std::sync::atomic::AtomicBool::new(true);
+        assert!(
+            corrected
+                .plan(&problem, solved, [Some(b), None], &obsolete)
+                .unwrap()
+        );
+        assert_eq!(corrected.after_current_segment().current, solved);
         // A changing observation may still display a short checked step;
         // only the now-obsolete global search must be cancelled.
         let mut direct = path.clone();
         direct
             .plan(
                 &problem,
+                [Some(near), None],
                 [Some(near), None],
                 &std::sync::atomic::AtomicBool::new(true),
             )
