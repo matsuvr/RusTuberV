@@ -5,6 +5,9 @@
 
 # Keep working notes and development tools local.
 /docs/
+/tools/research/
+/tools/measure-*.ps1
+/tools/summarize-presentation.ps1
 /.agents/
 /skills-lock.json
 /assets/icons/rustuberv-explorer-size-preview.png
