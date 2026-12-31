@@ -33,7 +33,7 @@ mod file_io;
 mod runtime;
 
 pub use avatar_io::{AvatarIoRuntime, prepare_avatar_io_system};
-pub use runtime::{AppRuntimePlugin, configure_execution_schedules};
+pub use runtime::{AppRuntimePlugin, configure_execution_schedules, desktop_plugins};
 
 /// UI action commands emitted by the UI layer.
 pub mod actions;

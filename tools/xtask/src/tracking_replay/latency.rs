@@ -244,6 +244,24 @@ fn stages(rows: &[Row]) -> Value {
             continue;
         };
         let native = |key, i: usize| trace.get(key)?.get(i);
+        // The two native intervals can start in either order. A hand call
+        // that starts before Pose finishes no longer has a positive gap.
+        if let (Some(p0), Some(p1), Some(h0), Some(h1)) = (
+            native("pose_interval", 0).and_then(Value::as_u64),
+            native("pose_interval", 1).and_then(Value::as_u64),
+            native("hand_interval", 0).and_then(Value::as_u64),
+            native("hand_interval", 1).and_then(Value::as_u64),
+        ) {
+            let overlap = p1.min(h1).saturating_sub(p0.max(h0));
+            samples
+                .entry("pose_hand_overlap_ms")
+                .or_default()
+                .push(overlap as f64 / 1e6);
+            samples
+                .entry("pose_to_hand_ms")
+                .or_default()
+                .push(h0.saturating_sub(p1) as f64 / 1e6);
+        }
         let capture = a.get("captured_at");
         let started = trace.get("started_at");
         let finished = a.get("inference_finished_at");
@@ -255,11 +273,6 @@ fn stages(rows: &[Row]) -> Value {
                 "pose_ms",
                 native("pose_interval", 0),
                 native("pose_interval", 1),
-            ),
-            (
-                "pose_to_hand_ms",
-                native("pose_interval", 1),
-                native("hand_interval", 0),
             ),
             (
                 "hand_ms",

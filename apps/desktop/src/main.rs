@@ -183,22 +183,14 @@ fn run() -> Result<(), StartupError> {
         max_total_threads: 3,
         ..default()
     };
-    let plugins = DefaultPlugins.set(bevy::app::TaskPoolPlugin {
-        task_pool_options: pools,
-    });
-    // Metal surface creation/acquisition accesses NSView/NSWindow. Keep it on
-    // the macOS main thread alongside the sleep/wake notifications.
-    #[cfg(target_os = "macos")]
-    let plugins = plugins
-        .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
-        .set(WindowPlugin {
-            primary_window: Some(Window {
-                transparent: true,
-                composite_alpha_mode: bevy::window::CompositeAlphaMode::PostMultiplied,
-                ..default()
-            }),
-            ..default()
-        });
+    let window = Window {
+        #[cfg(target_os = "macos")]
+        transparent: true,
+        #[cfg(target_os = "macos")]
+        composite_alpha_mode: bevy::window::CompositeAlphaMode::PostMultiplied,
+        ..default()
+    };
+    let plugins = vtuber_app::desktop_plugins(pools, window);
     let mut app = App::new();
     app.insert_resource(sources)
         // Avatar output must keep its cadence while OBS or another app has focus.

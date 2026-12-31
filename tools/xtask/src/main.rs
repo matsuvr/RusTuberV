@@ -47,7 +47,7 @@ fn print_help() {
     println!("  mediapipe-pose-probe     Guided MediaPipe neutral-relative pose proof");
     println!("  vrm-render <path> <out>  Render the avatar to a PNG");
     println!(
-        "  tracking-replay <rgb> <vrm> <out> <cpus> <vsync|uncapped> [paired-vrm]  Measure recorded input; optionally replay identical observations on a second model"
+        "  tracking-replay <rgb> <vrm> <out> <cpus> <vsync|uncapped> [paired-vrm | --pose-only]  Measure recorded input; --pose-only skips the hand model"
     );
     println!("  ndi <command>           Stage or verify a Windows NDI release package");
 }

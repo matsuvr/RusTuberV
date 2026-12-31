@@ -32,15 +32,16 @@ use vtuber_core::{MonoTimeNs, monotonic_now};
 pub(crate) mod latency;
 mod observations;
 use observations::{ObservationTick, RecordedFace};
-use vtuber_tracking::arm_tracking::{ArmTrackingState, step_arm_tracking};
+use vtuber_tracking::arm_tracking::{ArmTrackingState, step_arm_tracking_with_forecast};
 
 const WARMUP_SECONDS: f64 = 5.0;
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
-    let (args, record, playback) = match args {
-        [rest @ .., flag] if flag == "--record-observations" => (rest, true, None),
-        [rest @ .., flag, path] if flag == "--play-observations" => (rest, false, Some(path)),
-        _ => (args, false, None),
+    let (args, record, playback, pose_only) = match args {
+        [rest @ .., flag] if flag == "--pose-only" => (rest, false, None, true),
+        [rest @ .., flag] if flag == "--record-observations" => (rest, true, None, false),
+        [rest @ .., flag, path] if flag == "--play-observations" => (rest, false, Some(path), false),
+        _ => (args, false, None, false),
     };
     let tape: Vec<ObservationTick> = if let Some(path) = playback {
         let file = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -54,9 +55,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         Vec::new()
     };
     let Some([rgb, model, out, threads, presentation]) = args.get(..5) else {
-        return Err("usage: cargo xtask tracking-replay <640x360-30fps.rgb> <model.vrm> <new-output-directory> <logical-cpus> <vsync|uncapped> [same-input-model.vrm | --record-observations | --play-observations <file>]".into());
+        return Err("usage: cargo xtask tracking-replay <640x360-30fps.rgb> <model.vrm> <new-output-directory> <logical-cpus> <vsync|uncapped> [same-input-model.vrm | --pose-only | --record-observations | --play-observations <file>]".into());
     };
-    if args.len() > 6 || (args.len() == 6 && (record || playback.is_some())) {
+    if args.len() > 6 || (args.len() == 6 && (record || playback.is_some() || pose_only)) {
         return Err("at most one same-input comparison model is supported".into());
     }
     let present_mode = match presentation.as_str() {
@@ -114,7 +115,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     settings
         .set_arm_tracking_enabled(true)
         .map_err(|e| e.to_string())?;
-    let pose = PoseRuntime::new(root.clone());
+    let pose = if pose_only {
+        PoseRuntime::pose_only(root.clone())
+    } else {
+        PoseRuntime::new(root.clone())
+    };
     let capture = CaptureRuntime::with_backend_and_pose_output(
         CameraBackendKind::Replay(source.clone()),
         Some(pose.frame_slot()),
@@ -128,23 +133,15 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut app = App::new();
     app.insert_resource(sources)
         .insert_resource(bevy::winit::WinitSettings::continuous())
-        .add_plugins(
-            DefaultPlugins
-                .set(bevy::app::TaskPoolPlugin {
-                    task_pool_options: pools,
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "RusTuberV recorded-camera measurement".into(),
-                        present_mode,
-                        // OS display traces require a visible, unoccluded window.
-                        // Keep this bounded measurement above other applications.
-                        window_level: bevy::window::WindowLevel::AlwaysOnTop,
-                        ..default()
-                    }),
-                    ..default()
-                }),
-        )
+        .add_plugins(vtuber_app::desktop_plugins(
+            pools,
+            Window {
+                title: "RusTuberV recorded-camera measurement".into(),
+                present_mode,
+                window_level: bevy::window::WindowLevel::AlwaysOnTop,
+                ..default()
+            },
+        ))
         .add_plugins((
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             bevy::diagnostic::SystemInformationDiagnosticsPlugin,
@@ -164,6 +161,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         .insert_resource(StartupModelPath(Some(model_id)))
         .insert_resource(Measurement {
             source,
+            pose_only,
             out: measurement_out,
             launched: Instant::now(),
             frame_started: Instant::now(),
@@ -191,7 +189,12 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             playback_seconds: 0.0,
             playback_complete: false,
         })
-        .add_systems(PostUpdate, paired_controls.before(vtuber_avatar::body_motion::update_body_tracking_position_input))
+        .add_systems(
+            PostUpdate,
+            paired_controls
+                .after(vtuber_app::pose_runtime::pose_source_selection_system)
+                .before(vtuber_avatar::body_motion::update_body_tracking_position_input),
+        )
         .add_systems(First, |mut m: ResMut<Measurement>| m.frame_started = Instant::now())
         // Exit is published before the shell's ordered Last-stage shutdown.
         .add_systems(Last, measure.before(vtuber_app::diagnostics::sync_engine_diagnostics));
@@ -224,6 +227,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
 #[derive(Resource)]
 struct Measurement {
     source: ReplaySource,
+    pose_only: bool,
     out: PathBuf,
     launched: Instant,
     frame_started: Instant,
@@ -288,7 +292,16 @@ fn paired_controls(world: &mut World) {
                 .resource::<vtuber_avatar::AvatarLifecycle>()
                 .current_generation();
             let (tracking, frame) = if let Some(time) = tick.pose_now.filter(|_| tick.tracked) {
-                step_arm_tracking(&m.tracking, tick.raw.as_ref(), time, &Default::default())
+                let forecast = world
+                    .resource::<vtuber_avatar::UpperLimbState>()
+                    .arm_forecast(generation);
+                step_arm_tracking_with_forecast(
+                    &m.tracking,
+                    tick.raw.as_ref(),
+                    time,
+                    &Default::default(),
+                    forecast,
+                )
             } else {
                 (m.tracking, None)
             };
@@ -852,10 +865,12 @@ fn finish(world: &mut World, m: &Measurement) -> Result<(), String> {
     let frames_ms: f64 = rows.iter().map(|r| r.frame_ms).sum();
     let first = rows.first().ok_or("no measured frames")?;
     let last = rows.last().ok_or("no measured frames")?;
-    if (!m.playing && (last.face_frames == 0 || last.pose_hand_frames == 0))
+    // A masked performer can have a complete arm trace and no detected faces.
+    let face_ran = last.face_frames > 0 || last.face_no_face_frames > 0;
+    if (!m.playing && (!face_ran || last.pose_hand_frames == 0))
         || !rows.iter().any(|r| r.arm_displayed_age_ms.is_some())
     {
-        return Err("incomplete pipeline: face, Pose/Hand and admitted tracked arms are required; partial trace retained".into());
+        return Err("incomplete pipeline: face inference, pose inference and admitted tracked arms are required; partial trace retained".into());
     }
     let duration = last.video_seconds - first.video_seconds;
     let face_detected = last.face_frames - first.face_frames;
@@ -903,6 +918,7 @@ fn finish(world: &mut World, m: &Measurement) -> Result<(), String> {
         "face_hz": (face_detected + face_no_face) as f64 / duration,
         "face_detected_hz": face_detected as f64 / duration,
         "face_no_face_frames": face_no_face,
+        "pose_only": m.pose_only,
         "pose_hand_hz": (last.pose_hand_frames - first.pose_hand_frames) as f64 / duration,
         "face_inference_ms": distribution(rows.iter().filter_map(|r| r.face_inference_ms)),
         "pose_hand_inference_ms": distribution(rows.iter().filter_map(|r| r.pose_hand_inference_ms)),

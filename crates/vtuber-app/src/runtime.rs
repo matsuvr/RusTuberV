@@ -49,6 +49,50 @@ use crate::tracking_runtime::{TrackingRuntime, tracking_bridge_system};
 /// Add the avatar plugin first; this plugin can run without the UI shell.
 pub struct AppRuntimePlugin;
 
+/// Give the desktop and camera replay the same presentation and worker scheduling.
+pub fn desktop_plugins(
+    pools: bevy::app::TaskPoolOptions,
+    window: Window,
+) -> bevy::app::PluginGroupBuilder {
+    let plugins = DefaultPlugins.set(bevy::app::TaskPoolPlugin {
+        task_pool_options: pools,
+    });
+    // Keep Metal on the main thread. On Windows, sample the camera after
+    // the previous render has finished waiting for its swap-chain image.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let plugins = plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
+    #[cfg(target_os = "windows")]
+    let window = Window {
+        desired_maximum_frame_latency: std::num::NonZeroU32::new(1),
+        ..window
+    };
+    plugins.set(WindowPlugin {
+        primary_window: Some(window),
+        ..default()
+    })
+}
+
+// Acquire the next image after present, before the next input sample.
+// Bevy reuses it in PrepareViews and releases it on resize or mode change.
+// A separate system keeps this pass out of prepare_windows' ordering set.
+#[cfg(target_os = "windows")]
+fn acquire_next_image(
+    windows: Query<(
+        bevy::render::sync_world::MainEntity,
+        &mut bevy::render::view::ExtractedWindow,
+        Option<&bevy::render::view::SurfaceData>,
+    )>,
+    device: Res<bevy::render::renderer::RenderDevice>,
+    cameras: Res<bevy::render::camera::SortedCameras>,
+) {
+    if windows
+        .iter()
+        .all(|(_, window, _)| window.swap_chain_texture.is_none())
+    {
+        bevy::render::view::prepare_windows(windows, device, cameras);
+    }
+}
+
 /// Keeps short ordered scene systems and blocking render work inline.
 /// Call after installing the avatar, runtime and UI plugins, in both the
 /// desktop and recorded-camera measurement application.
@@ -65,9 +109,13 @@ pub fn configure_execution_schedules(app: &mut App) {
             schedule.set_executor(SingleThreadedExecutor::new());
         });
     }
-    // Keep surface/VSync work on the render thread instead of dispatching it
-    // into the shared frame task pool used by the anatomy solver.
+    // Keep the surface wait off the pool shared with the anatomy solver.
     if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+        #[cfg(target_os = "windows")]
+        render.add_systems(
+            bevy::render::Render,
+            acquire_next_image.in_set(bevy::render::RenderSystems::Cleanup),
+        );
         render.edit_schedule(bevy::render::Render, |schedule| {
             schedule.set_executor(SingleThreadedExecutor::new());
         });
@@ -197,14 +245,18 @@ pub(crate) fn configure_pipeline(app: &mut App) {
     )
     .add_systems(
         Update,
-        (
-            pose_worker_bridge_system,
-            read_pose_output_system,
-            pose_source_selection_system,
-        )
-            .chain()
+        pose_worker_bridge_system
             .after(read_inference_output_system)
             .after(capture_bridge_system),
+    )
+    // Take a single snapshot as late as the first consumer permits. Results
+    // completed during Update can drive both torso and hands this frame.
+    .add_systems(
+        PostUpdate,
+        (read_pose_output_system, pose_source_selection_system)
+            .chain()
+            .after(bevy::app::AnimationSystems)
+            .before(vtuber_avatar::body_motion::update_body_tracking_position_input),
     )
     .add_systems(
         Last,
