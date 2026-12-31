@@ -15,7 +15,7 @@ RusTuberV는 웹캠으로 VRM 아바타를 움직이는 데스크톱 앱입니�
 
 RusTuberV는 무료 앱이며 추론 모델과 필요한 런타임이 포함되어 있습니다.
 
-스토어를 이용하기 어렵다면 [BOOTH](https://matsuvr.booth.pm/items/8993812) 또는 [GitHub Releases(이전 버전 v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)에서 다운로드하세요. 직접 빌드하려면 [소스 및 빌드 안내](tools/BUILDING.md)를 참고하세요.
+스토어를 이용하기 어렵다면 [BOOTH](https://matsuvr.booth.pm/items/8993812) 또는 [GitHub Releases(이전 버전 v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)에서 다운로드하세요.
 
 ## 시작하기
 
@@ -59,10 +59,6 @@ Looking Glass 출력에는 Looking Glass Bridge를 사용합니다. 기기 선�
 ## 지원
 
 질문이나 오류는 [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues)에 남겨 주세요. 게시물은 공개되므로 얼굴 사진, 개인정보, 파일 경로는 올리지 마세요.
-
-## 소스 코드
-
-[빌드 가이드](tools/BUILDING.md)에서 개발 환경 준비와 소스 빌드 방법을 설명합니다.
 
 ## 라이선스
 

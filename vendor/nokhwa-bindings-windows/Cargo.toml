@@ -21,7 +21,6 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "The Windows Media Foundation bindings crate for `nokhwa`"
-readme = "README.md"
 keywords = [
     "media-foundation",
     "windows",

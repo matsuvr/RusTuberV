@@ -28,7 +28,7 @@ The Mac version is still under review for the Mac App Store.
 
 [![Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9n5j9m6fr7g2)
 
-If you can’t use the stores, get RusTuberV from [BOOTH](https://matsuvr.booth.pm/items/8993812) or [GitHub Releases (older version v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7). To build it yourself, see the [source and build instructions](https://github.com/matsuvr/RusTuberV/blob/main/tools/BUILDING.md).
+If you can’t use the stores, get RusTuberV from [BOOTH](https://matsuvr.booth.pm/items/8993812) or [GitHub Releases (older version v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7).
 
 Allow camera access for tracking when prompted. If you use NDI, allow local network access to send avatar video.
 

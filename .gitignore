@@ -1,8 +1,30 @@
 # Rust build artifacts
 /target/
-/docs/
 **/target/
 *.pdb
+
+# Keep working notes and development tools local.
+/docs/
+/.agents/
+/skills-lock.json
+/assets/icons/rustuberv-explorer-size-preview.png
+*.md
+!/README.md
+!/README.en.md
+!/README.ko.md
+!/README.zh-CN.md
+!/PRIVACY.md
+!/THIRD_PARTY_NOTICES.md
+!/manual/SPOUT2.md
+!/manual/ja/README.md
+!/manual/en/README.md
+!/manual/ko/README.md
+!/manual/zh-CN/README.md
+*.txt
+!LICENSE*.txt
+!licence.txt
+!/licenses/Syphon-License.txt
+!/tools/*-runtime-terms.txt
 
 # Cargo lock is intentionally committed for this workspace.
 # If you need to ignore it temporarily, comment out the line below.
@@ -44,6 +66,7 @@ desktop.ini
 
 # NDI SDK/runtime staging is local release input, never normal repository data.
 /release/
+/tools/MICROSOFT-STORE.md
 /target/ndi-package/
 /tools/ndi-sdk-staging/
 

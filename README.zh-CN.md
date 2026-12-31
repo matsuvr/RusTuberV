@@ -15,7 +15,7 @@ RusTuberV 是通过摄像头驱动 VRM 虚拟形象的桌面应用。它将脸�
 
 RusTuberV 免费，已包含推理模型及所需的运行库。
 
-如果不方便使用应用商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（旧版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下载。若要自行编译，请参阅[源码与构建说明](tools/BUILDING.md)。
+如果不方便使用应用商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（旧版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下载。
 
 ## 开始使用
 
@@ -59,10 +59,6 @@ Looking Glass 输出使用 Looking Glass Bridge。设备选择与输出操作请
 ## 支持
 
 如需帮助或报告问题，请使用 [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues)。帖子会公开显示，请勿提交人脸照片、个人信息或文件路径。
-
-## 源代码
-
-[构建指南](tools/BUILDING.md)介绍了开发环境准备和源码构建方法。
 
 ## 许可证
 

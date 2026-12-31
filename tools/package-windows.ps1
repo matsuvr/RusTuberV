@@ -61,7 +61,13 @@ Copy-Item -LiteralPath 'vendor/spout2-sys/LICENSE' -Destination "$package/licens
 Copy-Item -LiteralPath 'vendor/spout2-sys/LICENSE.spout2-rs' -Destination "$package/licenses/spout2-rs-BSD-2-Clause.txt"
 Copy-Item -LiteralPath 'vendor/spout2-sys/vendor/Spout2/LICENSE' -Destination "$package/licenses/Spout2-BSD-2-Clause.txt"
 Copy-Item -LiteralPath 'vendor/spout2-sys/NOTICE' -Destination "$package/licenses/Spout2-NOTICE.txt"
-Copy-Item -LiteralPath 'manual' -Destination $package -Recurse
+$manualFiles = git ls-files -- 'manual/*.md' 'manual/*.png'
+if ($LASTEXITCODE -ne 0) { throw 'Cannot list tracked manual files' }
+foreach ($file in $manualFiles) {
+    $directory = Join-Path $package (Split-Path -Parent $file)
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    Copy-Item -LiteralPath $file -Destination $directory
+}
 Copy-Item -LiteralPath "$NdiSdk/Bin/x64/Processing.NDI.Lib.x64.dll", "$NdiSdk/Bin/x64/Processing.NDI.Lib.Licenses.txt" -Destination $package
 Copy-Item -LiteralPath "$NdiSdk/NDI SDK License Agreement.pdf" -Destination "$package/NDI_SDK_LICENSE_AGREEMENT.pdf"
 Copy-Item -LiteralPath "$MsysRoot/clang64/bin/libunwind.dll", "$MsysRoot/clang64/bin/libc++.dll" -Destination $package
@@ -101,6 +107,7 @@ try {
 
 $executableHash = (Get-FileHash -LiteralPath "$package/RusTuberV.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
 $ndiVersion = (Get-Item -LiteralPath "$package/Processing.NDI.Lib.x64.dll").VersionInfo.FileVersion
+$buildInfo = New-Item -ItemType Directory -Path "$root/release/build-info" -Force
 @"
 version=$Version
 msix_version=$packageVersion
@@ -115,7 +122,7 @@ ndi_version=$ndiVersion
 mediapipe_version=0.10.35
 mediapipe_wheel_url=$wheelUrl
 mediapipe_wheel_sha256=$wheelHash
-"@ | Set-Content -LiteralPath "$package/BUILD-INFO.txt" -Encoding UTF8
+"@ | Set-Content -LiteralPath "$buildInfo/$(Split-Path -Leaf $artifact).txt" -Encoding UTF8
 
 $files = Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName
 $files | ForEach-Object {

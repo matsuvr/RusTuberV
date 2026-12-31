@@ -15,7 +15,7 @@ WebカメラでVRMアバターを動かすデスクトップアプリです。�
 
 RusTuberVは無料です。推論モデルと必要なランタイムはアプリに含まれています。
 
-ストアを利用しにくい場合は、[BOOTH](https://matsuvr.booth.pm/items/8993812)または[GitHub Releasesの旧版 v0.2.7](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)から入手できます。自分でビルドする場合は、[ソースとビルド手順](tools/BUILDING.md)をご覧ください。
+ストアを利用しにくい場合は、[BOOTH](https://matsuvr.booth.pm/items/8993812)または[GitHub Releasesの旧版 v0.2.7](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7)から入手できます。
 
 ## はじめる
 
@@ -61,10 +61,6 @@ RusTuberVは無料です。推論モデルと必要なランタイムはアプ�
 [日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [繁體中文](manual/zh-TW/README.md) · [한국어](manual/ko/README.md)
 
 Looking Glassへの出力にはLooking Glass Bridgeを使用します。機器の選択と出力方法は[Looking Glassに映す](manual/ja/README.md#looking-glassに映す)を参照してください。
-
-## ソースコード
-
-開発環境の準備やソースからのビルド方法は、[ビルド手順](tools/BUILDING.md)にまとめています。
 
 ## ライセンス
 

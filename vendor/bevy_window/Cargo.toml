@@ -14,7 +14,6 @@ autotests = false
 autobenches = false
 description = "Provides windowing functionality for Bevy Engine"
 homepage = "https://bevy.org"
-readme = "README.md"
 keywords = ["bevy"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/bevyengine/bevy"

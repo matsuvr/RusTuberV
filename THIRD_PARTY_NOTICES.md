@@ -26,34 +26,24 @@ as CC0. See [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 Only converted hand-local joint angles are included. The original Unity package,
 animation clips, models, and textures are not redistributed.
 
-## bevy_vrm1 (temporary Bevy 0.20 runtime port)
+## bevy_vrm1
 
 The VRM runtime is based on [not-elm/bevy_vrm1](https://github.com/not-elm/bevy_vrm1)
 tag `v0.10.0` (commit `671b71fca7c24f905f71d1be7698a350da262f0e`),
 licensed under MIT OR Apache-2.0. The source-only copy in `vendor/bevy_vrm1` uses
 [matsuvr/bevy_vrm1](https://github.com/matsuvr/bevy_vrm1) commit
 `96678a0c761c2839ccbf6a0d9a92421339fdbafc`, which ports the runtime to
-Bevy 0.20: WESL modules, vertex decompression and morph descriptor indexing,
-outline depth-stencil views, and lifecycle observer syntax.
-The transparency discard fix (upstream PR #68) and final expression weights
-(upstream PR #70) are already included in v0.10.0.
-A local expression patch ignores overrides of the expression's own procedural group.
+Bevy 0.20. Local changes affect expression overrides and add support for
+`VRMC_springBone_limit` 1.0.
 See `vendor/bevy_vrm1/NOTICE` and the bundled MIT / Apache-2.0 licenses.
 
 The VRM 0.x import-time normalization, the direct-pose / direct-gaze input
 components and writers, and the expression bind-status records in
-`crates/vtuber-avatar` are application code owned by this repository (MIT),
-ported from the retired `vendor/bevy_vrm1` patch so the upstream runtime's
-other behavior can stay untouched. They carry no separate upstream license beyond
-the MIT terms of this application.
+`crates/vtuber-avatar` are covered by this application's MIT license.
 
 ## NDI® runtime
 
-This application uses the NDI Standard SDK runtime for
-transparent avatar output. The runtime library is not included in the normal
-source tree and must only be staged from the exact SDK package used for a
-release, after its license agreement and SDK documentation have been checked.
-An SDK-free build remains available via `--no-default-features`.
+This application uses the NDI Standard SDK runtime for transparent avatar output.
 
 NDI® is a registered trademark of Vizrt NDI AB. See the official
 [NDI developer site](https://ndi.video/) and the
@@ -92,25 +82,25 @@ SDK runtime remains a separately governed distribution component.
 under Apache-2.0. RusTuberV uses AppKit's NSVisualEffectView behind the
 Metal view on macOS. The original license is included.
 
-## bevy_window (monitor disconnect lifetime)
+## bevy_window
 
-`vendor/bevy_window` contains the local bevy_window port to Bevy 0.20.0,
-licensed under MIT OR Apache-2.0. Both license texts are retained. Its
-monitor-to-window relationship does not despawn windows when a display
-disconnects or sleeps; see `vendor/bevy_window/PATCHES.md` for the upstream
-source provenance, retained differences and existing regression test.
+`vendor/bevy_window` is based on bevy_window 0.19.0 from crates.io, ported
+to `bevyengine/bevy` tag `v0.20.0` under MIT OR Apache-2.0. Both license
+texts are retained. The local change keeps windows open when a display
+disconnects or sleeps.
 
-## nokhwa (bounded macOS frame reads)
+## nokhwa and nokhwa-bindings-windows
 
 `vendor/nokhwa` contains nokhwa 0.10.11 from crates.io, licensed under
 Apache-2.0. Its `LICENSE` is retained. The AVFoundation frame reads have a
 two-second receive timeout so an interrupted camera can be stopped and
-reopened after system sleep; see `vendor/nokhwa/PATCHES.md`.
+reopened after system sleep.
 
 `vendor/nokhwa-bindings-windows` contains nokhwa-bindings-windows 0.4.6 from
-crates.io (Apache-2.0), with local fixes for COM/Media Foundation initialization,
-camera identity during hot-plugging, and native resource release. The license
-text and provenance are included; see its `PATCHES.md` for changes and limits.
+crates.io (nokhwa commit `fa5a19208ade2b22113bfaa48f20dfdd3758b751`),
+with local changes to COM and Media Foundation initialization, camera
+selection during hot-plugging, and native resource cleanup. The included
+Apache-2.0 license text comes from nokhwa.
 
 ## mediapipe-rs (vendored)
 
@@ -140,11 +130,8 @@ while mapping the resulting direction onto the fixed VRM forearm length. No MuJo
 
 ## CMU Graphics Lab shoulder range-of-motion data and Joint Limits
 
-`crates/vtuber-avatar/src/data/cmu_shoulder_rom.{json,rs}` contains a derived
-full-rotation shoulder k-DOP, fitted by
-`tools/research/convert_cmu_shoulder_limits.py` to CMU ROM clips 74/13, 126/14,
-127/02 and 143/21. The JSON records SHA-256 hashes and sample counts. The raw
-ASF/AMC recordings are not included in this repository.
+The shoulder motion limits are derived from CMU ROM clips 74/13, 126/14,
+127/02 and 143/21. The raw ASF/AMC recordings are not included.
 
 The data used in this project was obtained from mocap.cs.cmu.edu.
 The database was created with funding from NSF EIA-0196217.
@@ -167,31 +154,13 @@ or used to fit these limits.
 `crates/vtuber-avatar/src/collision.rs` independently implements skeleton-based
 capsule dimensions informed by [Wicked Engine, wiPhysics_Jolt.cpp](https://github.com/turanszkij/WickedEngine/blob/7f776d02094571dd2c8166c7e5879d5e93d2b642/WickedEngine/wiPhysics_Jolt.cpp#L1471-L1536)
 (MIT, Copyright (c) 2026 Turánszki János). No Jolt or ragdoll code is included.
-Upper-arm and forearm radii use .20 and .15 of their rest lengths; the torso
-radius is .1 times object rest scale, at unit fatness. This is a standard proxy,
-not a measurement of every avatar's body or clothing.
-
-RusTuberV deliberately differs in capsule placement: torso links follow the
-animated hips/spine/chest hierarchy; forearm centre lines reach the elbow and
-wrist so the elbow has a full rounded cap. Existing MCP-based palm proxies are
-retained. Optional missing MCPs leave the wrist protected by its forearm cap,
-without claiming coverage of unknown fingers. Upper arms may overlap the torso;
-forearms, palms and opposite arms are still checked, including swept paths.
-
-The head uses a separate spherical proxy attached to the head bone, with a
-standard skull radius of .1 times object rest scale and 10% extra radial
-clearance. Its centre sits one unpadded radius above the head joint along model
-up. This is a RusTuberV approximation independent of hair and render meshes;
-all arm regions check it, including swept paths as the head moves.
+RusTuberV adapts the torso and forearm capsule placement and uses its own
+collision shapes for the head and palms.
 
 Elbow target correction uses the shoulder--wrist swivel idea from Unzueta et al.,
 [Full-body performance animation with Sequential Inverse Kinematics](https://doi.org/10.1016/j.gmod.2008.03.002),
-Graphical Models 70 (2008), section 8. This is an independent bounded target
-search, not their mesh collision detector or full SIK solver. It changes neither
-the wrist target nor skeletal translations. Joint limits and collision checks
-remain authoritative in the existing solver. Straight arms and circles with no
-clear sampled target are left to that solver; a sampled target is not a proof
-of anatomical or path feasibility. No extra contact clearance is imposed.
+Graphical Models 70 (2008), section 8. RusTuberV implements its own elbow
+target search.
 
 ## Spout2 output (Windows)
 

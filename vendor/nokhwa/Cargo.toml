@@ -21,7 +21,6 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "A Simple-to-use, cross-platform Rust Webcam Capture Library"
-readme = "README.md"
 keywords = [
     "camera",
     "webcam",

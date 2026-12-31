@@ -28,9 +28,6 @@ sha2 = { version = "0.10", optional = true }
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 
-# These are set at the level they are because the codebase currently satisfies
-# them. Each one is a convention from CONTRIBUTING.md that would otherwise decay
-# into a comment nobody enforces.
 [lints.clippy]
 # Every unsafe block explains what makes it sound. This is the single most
 # valuable lint here: the crate is nothing but FFI.

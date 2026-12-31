@@ -8,7 +8,6 @@ repository = "https://github.com/not-elm/bevy_vrm1"
 keywords = ["bevy", "game", "vrm", "vrma"]
 categories = ["games"]
 license = "MIT OR Apache-2.0"
-readme = "README.md"
 exclude = ["assets/"]
 
 [dependencies]

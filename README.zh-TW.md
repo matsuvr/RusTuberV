@@ -13,7 +13,7 @@ RusTuberV 是一款透過攝影機控制 VRM 虛擬角色的桌面應用程式�
 
 RusTuberV 免費提供，內含推論模型和必要的執行階段。
 
-如果不方便使用應用程式商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（舊版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下載。若要自行編譯，請參閱[原始碼與建置說明](tools/BUILDING.md)。
+如果不方便使用應用程式商店，可前往 [BOOTH](https://matsuvr.booth.pm/items/8993812) 或 [GitHub Releases（舊版 v0.2.7）](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7) 下載。
 
 ## 開始使用
 
@@ -57,10 +57,6 @@ RusTuberV 免費提供，內含推論模型和必要的執行階段。
 [日本語](manual/ja/README.md) · [English](manual/en/README.md) · [简体中文](manual/zh-CN/README.md) · [繁體中文](manual/zh-TW/README.md) · [한국어](manual/ko/README.md)
 
 如需選擇顯示裝置或使用 Looking Glass Bridge，請參閱[輸出到 Looking Glass](manual/zh-TW/README.md#輸出到-looking-glass)。
-
-## 原始碼
-
-請參閱[建置指南](tools/BUILDING.md)，了解如何準備開發環境及從原始碼建置程式。
 
 ## 授權與隱私權
 

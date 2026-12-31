@@ -15,7 +15,7 @@ RusTuberV is a desktop app that animates a VRM avatar using your webcam. It foll
 
 RusTuberV is free and includes the inference models and required runtimes.
 
-If you can’t use the stores, get RusTuberV from [BOOTH](https://matsuvr.booth.pm/items/8993812) or [GitHub Releases (older version v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7). To build it yourself, see the [source and build instructions](tools/BUILDING.md).
+If you can’t use the stores, get RusTuberV from [BOOTH](https://matsuvr.booth.pm/items/8993812) or [GitHub Releases (older version v0.2.7)](https://github.com/matsuvr/RusTuberV/releases/tag/v0.2.7).
 
 ## Get started
 
@@ -59,10 +59,6 @@ Looking Glass output uses Looking Glass Bridge. See [Show the avatar on Looking 
 ## Support
 
 For help or bug reports, use [GitHub Issues](https://github.com/matsuvr/RusTuberV/issues). Posts are public. Omit faces, personal information and file paths.
-
-## Source code
-
-The [build guide](tools/BUILDING.md) covers development setup and building from source.
 
 ## License
 
