@@ -258,40 +258,33 @@ fn tracked_arms_preserve_head_follow_through_the_torso() {
 }
 
 #[test]
-fn observed_chest_composes_with_head_follow_without_turning_head_twice() {
+fn arm_landmarks_cannot_override_face_driven_chest_or_head() {
     use vtuber_avatar::{AvatarBinding, AvatarGeneration, AvatarMotionMirror, TrackedArmControl};
     use vtuber_core::arm_tracking::{ArmControlFrame, ThoraxTarget};
     for (head_yaw, chest_yaw) in [(0.25, 0.0), (0.0, 0.25), (0.25, -0.2)] {
         let mut app = build_rig(true, true, live_input(Vec3::ZERO, Vec3::ZERO));
         let mut face_only = build_rig(true, true, live_input(Vec3::ZERO, Vec3::ZERO));
         let face_rig = rig_of(&face_only);
-        face_only
-            .world_mut()
-            .get_mut::<BodyTrackingPoseInput>(face_rig.root)
-            .unwrap()
-            .yaw_radians = head_yaw;
-        app.insert_resource(vtuber_avatar::ArmSourceSelection {
-            mode: vtuber_avatar::ArmPoseSourceKind::TrackedPose,
-            ..Default::default()
-        });
+        for scene in [&mut app, &mut face_only] {
+            scene.insert_resource(vtuber_avatar::ArmSourceSelection {
+                mode: vtuber_avatar::ArmPoseSourceKind::TrackedPose,
+                ..Default::default()
+            });
+        }
         let rig = rig_of(&app);
         let generation = AvatarGeneration(1);
         app.world_mut()
             .entity_mut(rig.root)
             .insert(AvatarBinding::head_only(rig.root, rig.head, generation));
-        app.world_mut()
-            .get_mut::<BodyTrackingPoseInput>(rig.root)
-            .unwrap()
-            .yaw_radians = head_yaw;
         let mut mirror = AvatarMotionMirror::default();
         mirror.toggle();
         app.insert_resource(mirror);
-        app.insert_resource(TrackedArmControl {
+        let observation = |angle| TrackedArmControl {
             generation: Some(generation),
             view_to_model: Quat::IDENTITY,
             frame: Some(ArmControlFrame {
                 thorax: Some(ThoraxTarget {
-                    rotation: Quat::from_rotation_y(chest_yaw).to_array(),
+                    rotation: Quat::from_rotation_y(angle).to_array(),
                     shoulder_offsets: [[0.0; 3]; 2],
                     weight: 1.0,
                 }),
@@ -301,27 +294,48 @@ fn observed_chest_composes_with_head_follow_without_turning_head_twice() {
                 targets: Default::default(),
                 weights: Default::default(),
             }),
-        });
+        };
         for frame in 0..180 {
+            // Compare every frame while the face turns and after it settles.
+            // Reverse the shoulder estimate every two render ticks.
+            let yaw = if frame < 60 {
+                head_yaw * (frame as f32 * 0.12).sin()
+            } else {
+                head_yaw
+            };
+            for (scene, root) in [(&mut app, rig.root), (&mut face_only, face_rig.root)] {
+                scene
+                    .world_mut()
+                    .get_mut::<BodyTrackingPoseInput>(root)
+                    .unwrap()
+                    .yaw_radians = yaw;
+            }
+            let sign = if frame % 4 < 2 { 1.0 } else { -1.0 };
+            app.insert_resource(observation(sign * chest_yaw));
             tick(&mut app, frame * FRAME_MILLIS);
             tick(&mut face_only, frame * FRAME_MILLIS);
+            for (actual, reference) in [
+                (rig.upper_chest.unwrap(), face_rig.upper_chest.unwrap()),
+                (rig.head, face_rig.head),
+            ] {
+                let rotation = app
+                    .world()
+                    .get::<GlobalTransform>(actual)
+                    .unwrap()
+                    .rotation();
+                let expected = face_only
+                    .world()
+                    .get::<GlobalTransform>(reference)
+                    .unwrap()
+                    .rotation();
+                assert!(rotation.dot(expected).abs() > 1.0 - 1.0e-6);
+            }
         }
-        let chest = app
-            .world()
-            .get::<GlobalTransform>(rig.upper_chest.unwrap())
-            .unwrap()
-            .rotation();
         let head = app
             .world()
             .get::<GlobalTransform>(rig.head)
             .unwrap()
             .rotation();
-        let follow = face_only
-            .world()
-            .get::<GlobalTransform>(face_rig.upper_chest.unwrap())
-            .unwrap()
-            .rotation();
-        assert!(chest.dot(Quat::from_rotation_y(chest_yaw) * follow).abs() > 1.0 - 1.0e-6);
         assert!(head.dot(Quat::from_rotation_y(head_yaw)).abs() > 1.0 - 1.0e-6);
     }
 }
@@ -342,9 +356,10 @@ fn lateral_target_keeps_root_x_and_produces_torso_lean() {
         "root must not follow the lateral target: {translation:?}"
     );
 
-    // Torso bones lean; the head bone itself carries no local lean.
+    // The torso carries the lean without bypassing cervical limits.
     assert!(bone_rotation(&app, rig.spine).angle_between(Quat::IDENTITY) > EPSILON);
     assert!(bone_rotation(&app, rig.chest).angle_between(Quat::IDENTITY) > EPSILON);
+    assert_relative_quat(bone_rotation(&app, rig.neck.unwrap()), Quat::IDENTITY);
     assert_relative_quat(bone_rotation(&app, rig.head), Quat::IDENTITY);
 
     // Head world position moved toward image right (+X under identity rest).

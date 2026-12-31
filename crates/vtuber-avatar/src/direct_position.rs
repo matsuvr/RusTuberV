@@ -10,8 +10,8 @@ use std::time::Duration;
 use bevy::app::{AnimationSystems, App};
 use bevy::prelude::*;
 use bevy_vrm1::prelude::{
-    BodyTracking, ChestBoneEntity, HeadBoneEntity, NeckBoneEntity, RestGlobalTransform,
-    SpineBoneEntity, UpperChestBoneEntity, Vrm, VrmSystemSets,
+    BodyTracking, ChestBoneEntity, HeadBoneEntity, RestGlobalTransform, SpineBoneEntity,
+    UpperChestBoneEntity, Vrm, VrmSystemSets,
 };
 
 use crate::skeleton::refresh_parent_global;
@@ -78,7 +78,7 @@ pub struct BodyTrackingPositionInput {
 #[reflect(Component)]
 pub struct BodyTrackingPositionProfile {
     /// Maximum total torso lean angle, in radians, distributed over the
-    /// available spine/chest/upper-chest/neck bones. The analysis seed bounds
+    /// available spine/chest/upper-chest bones. The analysis seed bounds
     /// body/root rotation near 15 degrees.
     pub max_lean_radians: f32,
     /// Maximum magnitude of the root/body translation offset, in meters.
@@ -210,7 +210,6 @@ type BodyTrackingPositionRoot<'a> = (
     &'a BodyTrackingPositionInput,
     Option<&'a BodyTrackingPositionProfile>,
     &'a HeadBoneEntity,
-    Option<&'a NeckBoneEntity>,
     Option<&'a UpperChestBoneEntity>,
     Option<&'a ChestBoneEntity>,
     Option<&'a SpineBoneEntity>,
@@ -226,11 +225,11 @@ type BodyTrackingPositionRoot<'a> = (
 ///    absolutely as `rest_translation + offset`, so re-evaluation never
 ///    accumulates.
 /// 2. Bounded additive torso lean rotations distributed evenly over the
-///    available spine/chest/upper-chest/neck bones (never the head),
+///    available spine/chest/upper-chest bones,
 ///    premultiplied in world space on top of the rotations produced by the
 ///    direct-pose writer.
 ///
-/// Head rotation remains owned by the direct-pose writer. Standing foot
+/// Neck and head rotations remain owned by the direct-pose writer. Standing foot
 /// contact subsequently corrects the pelvis and legs; no camera/projection
 /// property is touched.
 ///
@@ -269,7 +268,7 @@ pub fn apply_direct_body_position(
         .retain(|entity, _| transforms.contains(*entity));
     root_rest_data.retain(|entity, _| root_transforms.contains(*entity));
 
-    for (root, input, profile, head, neck, upper_chest, chest, spine) in vrms.iter() {
+    for (root, input, profile, head, upper_chest, chest, spine) in vrms.iter() {
         let profile = profile.unwrap_or(&default_profile);
         let sanitized = sanitize_input(input);
 
@@ -336,24 +335,18 @@ pub fn apply_direct_body_position(
         let (alpha_total, beta_total) =
             lean_angles_model_space(head_offset_model, lever_meters, profile.max_lean_radians);
 
-        // Distribute the lean across the available torso bones (never head).
-        let mut chain: Vec<Entity> = Vec::with_capacity(4);
-        if let Some(spine) = spine {
-            chain.push(spine.0);
-        }
-        if let Some(chest) = chest {
-            chain.push(chest.0);
-        }
-        if let Some(upper_chest) = upper_chest {
-            chain.push(upper_chest.0);
-        }
-        if let Some(neck) = neck {
-            chain.push(neck.0);
-        }
-        if chain.is_empty() {
+        // The neck inherits this lean through the hierarchy. Applying a
+        // second local rotation there would bypass its end-range resistance.
+        let chain = [
+            spine.map(|b| b.0),
+            chest.map(|b| b.0),
+            upper_chest.map(|b| b.0),
+        ];
+        let count = chain.iter().flatten().count();
+        if count == 0 {
             continue;
         }
-        let share = 1.0 / chain.len() as f32;
+        let share = 1.0 / count as f32;
 
         // World-space axes conjugated by the root rest rotation keep the lean
         // aligned with the model basis regardless of scene placement.
@@ -361,7 +354,7 @@ pub fn apply_direct_body_position(
         let right_world = (root_rest_world_rotation * Vec3::X).normalize_or_zero();
 
         let mut computed_globals = HashMap::with_capacity(chain.len() + 2);
-        for entity in chain {
+        for entity in chain.into_iter().flatten() {
             let Some(parent) = child_ofs.get(entity).ok().map(ChildOf::parent) else {
                 continue;
             };

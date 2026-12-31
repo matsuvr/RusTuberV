@@ -329,6 +329,21 @@ fn clamp_angle(angle: f32, limit: f32) -> f32 {
     angle.clamp(-limit, limit)
 }
 
+// Preserve unit gain through the middle two thirds. In the outer third
+// the gain falls continuously to zero as the local joint nears its stop.
+fn cervical_angle(angle: f32, limit: f32) -> f32 {
+    let band = limit / 3.0;
+    let onset = limit - band;
+    let excess = angle.abs() - onset;
+    if excess <= 0.0 || limit <= 0.0 {
+        return clamp_angle(angle, limit);
+    }
+    clamp_angle(
+        (onset + band * (excess / (band + excess))).copysign(angle),
+        limit,
+    )
+}
+
 fn sanitize_input(input: &BodyTrackingPoseInput) -> Vec3 {
     if !input.active {
         return Vec3::ZERO;
@@ -431,9 +446,7 @@ pub struct DirectPoseParams<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     rests: Query<'w, 's, (&'static RestTransform, &'static RestGlobalTransform)>,
     time: Res<'w, Time>,
-    arm_control: Option<Res<'w, crate::arm_pipeline::TrackedArmControl>>,
-    mirror: Option<Res<'w, crate::mirror::AvatarMotionMirror>>,
-    bindings: Query<'w, 's, &'static crate::binding::AvatarBinding>,
+    arm_source: Option<Res<'w, crate::arm_pipeline::ArmSourceSelection>>,
     bone_states: Local<'s, HashMap<Entity, DirectBoneState>>,
     root_rest_rotations: Local<'s, HashMap<Entity, Quat>>,
     admission: Option<Res<'w, crate::upper_limb_runtime::UpperLimbState>>,
@@ -448,9 +461,7 @@ fn apply_direct_tracking(params: DirectPoseParams<'_, '_>, head_only: bool) {
         children,
         rests,
         time,
-        arm_control,
-        mirror,
-        bindings,
+        arm_source,
         mut bone_states,
         mut root_rest_rotations,
         admission,
@@ -474,24 +485,10 @@ fn apply_direct_tracking(params: DirectPoseParams<'_, '_>, head_only: bool) {
             .or_insert(root_global.rotation());
         let profile = profile.unwrap_or(&default_profile);
         let pose = sanitize_input(input);
-        // Observed thorax motion is added to the existing artistic head follow.
-        // Missing hips leave that follow intact; they provide no torso rotation.
-        let observed_body = arm_control.as_ref().and_then(|control| {
-            let binding = bindings.get(root).ok()?;
-            (control.generation == Some(binding.generation))
-                .then_some(control.frame)
-                .flatten()
-                .and_then(|frame| frame.thorax)
-                .map(|target| {
-                    let target = if mirror.as_ref().is_none_or(|m| m.is_enabled()) {
-                        target.mirrored()
-                    } else {
-                        target
-                    };
-                    let q = Quat::from_array(target.rotation);
-                    let q = control.view_to_model * q * control.view_to_model.inverse();
-                    Quat::IDENTITY.slerp(q, target.weight)
-                })
+        // Face tracking owns the torso. Shoulder landmarks only inform the
+        // girdle, so a noisy or missing arm cannot change the head reference.
+        let tracked = arm_source.as_ref().is_some_and(|source| {
+            source.mode == crate::arm_pipeline::ArmPoseSourceKind::TrackedPose
         });
         let available = [
             true,
@@ -520,13 +517,6 @@ fn apply_direct_tracking(params: DirectPoseParams<'_, '_>, head_only: bool) {
         let roll_weights = normalize_available_weights(profile.roll_weights, available).as_array();
         let half_lives = profile.bone_half_lives.as_array();
         let limits = profile.bone_rotation_limits.as_array();
-        let torso_index = if upper_chest.is_some() {
-            UPPER_CHEST
-        } else if chest.is_some() {
-            CHEST
-        } else {
-            SPINE
-        };
 
         let mut chain = Vec::with_capacity(BONE_COUNT);
         if let Some(hips) = hips {
@@ -595,22 +585,27 @@ fn apply_direct_tracking(params: DirectPoseParams<'_, '_>, head_only: bool) {
                 continue;
             };
 
-            let absolute_head = bone.index <= NECK && (live_head || observed_body.is_some());
+            let absolute_head = bone.index <= NECK && (live_head || tracked);
+            let limit_angle = if bone.index <= NECK {
+                cervical_angle
+            } else {
+                clamp_angle
+            };
             let target_angles = if absolute_head {
                 // Smooth the absolute head intent, before parent compensation.
                 // A chest turn must not be delayed a second time in the neck.
                 pose
             } else {
                 Vec3::new(
-                    clamp_angle(
+                    limit_angle(
                         pose.x * yaw_weights[bone.index],
                         limits[bone.index].yaw_radians,
                     ),
-                    clamp_angle(
+                    limit_angle(
                         pose.y * pitch_weights[bone.index],
                         limits[bone.index].pitch_radians,
                     ),
-                    clamp_angle(
+                    limit_angle(
                         pose.z * roll_weights[bone.index],
                         limits[bone.index].roll_radians,
                     ),
@@ -668,33 +663,11 @@ fn apply_direct_tracking(params: DirectPoseParams<'_, '_>, head_only: bool) {
                 let (yaw, pitch, roll) = residual.to_euler(EulerRot::YXZ);
                 residual = Quat::from_euler(
                     EulerRot::YXZ,
-                    clamp_angle(yaw, limits[bone.index].yaw_radians),
-                    clamp_angle(pitch, limits[bone.index].pitch_radians),
-                    clamp_angle(roll, limits[bone.index].roll_radians),
+                    cervical_angle(yaw, limits[bone.index].yaw_radians),
+                    cervical_angle(pitch, limits[bone.index].pitch_radians),
+                    cervical_angle(roll, limits[bone.index].roll_radians),
                 );
                 rest_tf.rotation * crate::skeleton::rest_delta(residual, rest_model)
-            } else if bone.index == torso_index
-                && let Some(torso) = observed_body
-            {
-                let rest_model = root_rest_rotation.inverse() * rest_gtf.rotation();
-                let rest_parent = rest_model * rest_tf.rotation.inverse();
-                let parent_model = root_global.rotation().inverse() * parent_global.rotation();
-                let parent_delta = parent_model * rest_parent.inverse();
-                let follow = Quat::from_euler(
-                    EulerRot::YXZ,
-                    state.smoothed_angles.x,
-                    -state.smoothed_angles.y,
-                    -state.smoothed_angles.z,
-                );
-                let combined = parent_delta.inverse() * torso * parent_delta * follow;
-                let (yaw, pitch, roll) = combined.to_euler(EulerRot::YXZ);
-                let combined = Quat::from_euler(
-                    EulerRot::YXZ,
-                    clamp_angle(yaw, limits[bone.index].yaw_radians),
-                    clamp_angle(pitch, limits[bone.index].pitch_radians),
-                    clamp_angle(roll, limits[bone.index].roll_radians),
-                );
-                rest_tf.rotation * crate::skeleton::rest_delta(combined, rest_model)
             } else {
                 direct_tracking_target(state.smoothed_angles, root_rest_rotation, rest_tf, rest_gtf)
             };
@@ -742,6 +715,20 @@ fn apply_direct_tracking(params: DirectPoseParams<'_, '_>, head_only: bool) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
     use super::*;
+
+    #[test]
+    fn cervical_resistance_keeps_small_turns_and_softens_both_stops() {
+        for sign in [-1.0, 1.0] {
+            let turn = |fraction| sign * cervical_angle(sign * fraction * 0.45, 0.45);
+            assert_eq!(turn(0.5), 0.225);
+            let small_step = turn(0.8) - turn(0.7);
+            let end_step = turn(1.0) - turn(0.9);
+            assert!(end_step > 0.0 && end_step < small_step);
+            assert!(turn(1.0) < turn(4.0) && turn(4.0) <= 0.45);
+            assert_eq!(turn(0.0), 0.0);
+        }
+        assert_eq!(cervical_angle(0.4, 0.0), 0.0);
+    }
 
     #[test]
     fn head_keeps_following_when_the_admitted_chest_is_held() {
