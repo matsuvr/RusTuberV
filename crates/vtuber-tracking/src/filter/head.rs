@@ -118,10 +118,8 @@ impl FilterState {
         let first_error = (target.inverse() * first).scaled_axis();
         let value_error = (target.inverse() * value).scaled_axis();
         let tau = self.adaptive_tau(base_tau, value_error.norm());
-        let elapsed = dt_sec / tau;
-        let decay = (-elapsed).exp();
-        let next_value_error = (value_error + first_error * elapsed) * decay;
-        let next_first_error = first_error * decay;
+        let (next_value_error, next_first_error) =
+            super::damped::cascade_errors(value_error, first_error, dt_sec, tau);
         self.value = target * UnitQuaternion::from_scaled_axis(next_value_error);
         self.value.renormalize();
         self.first_stage = target * UnitQuaternion::from_scaled_axis(next_first_error);

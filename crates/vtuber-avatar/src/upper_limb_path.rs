@@ -53,9 +53,10 @@ impl JointPath {
         }
     }
 
-    /// Use the remaining time in the producer interval, subject to the same
-    /// angular speed limit on short steps and distant IK branches alike.
-    pub fn retime(&mut self, producer_seconds: f32, camera: [bool; 2], priority: [f32; 2]) {
+    /// Tracking already predicts for capture age. Play the arm and body
+    /// together from the first render tick over the full camera interval.
+    /// Angular limits can lengthen that interval, never shorten it.
+    pub fn retime(&mut self, camera: [bool; 2], priority: [f32; 2]) {
         for segment in self.segment.iter_mut().chain(&mut self.queued) {
             if !segment.eased {
                 let distance = segment
@@ -77,7 +78,7 @@ impl JointPath {
                     })
                     .fold(0.0_f32, f32::max);
                 let steps = distance / crate::upper_limb_solver::MAX_STEP_RADIANS;
-                segment.duration = producer_seconds.max(RESPONSE_SECONDS * steps);
+                segment.duration = segment.duration.max(RESPONSE_SECONDS * steps);
             }
         }
     }
@@ -635,7 +636,8 @@ mod tests {
             let mut path = JointPath::default();
             path.advance(&problem, start, 0.0).unwrap();
             path.advance(&problem, target, 0.0).unwrap();
-            path.retime(duration, [true, false], [0.0; 2]);
+            path.segment.as_mut().unwrap().duration = duration;
+            path.retime([true, false], [0.0; 2]);
             for tick in 1..=samples {
                 path.advance(&problem, target, duration / samples as f32)
                     .unwrap();
@@ -707,7 +709,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            path.retime(RESPONSE_SECONDS, [true, false], [0.0; 2]);
+            path.retime([true, false], [0.0; 2]);
             let duration = path.segment.as_ref().unwrap().duration;
             let budget = crate::upper_limb_solver::MAX_STEP_RADIANS * duration / RESPONSE_SECONDS;
             for tick in 0..=20 {
@@ -743,7 +745,8 @@ mod tests {
         let mut path = JointPath::default();
         path.advance(&problem, [Some(a), None], 0.0).unwrap();
         path.advance(&problem, [Some(b), None], 0.0).unwrap();
-        path.retime(0.001, [true, false], [0.0; 2]);
+        path.segment.as_mut().unwrap().duration = 0.001;
+        path.retime([true, false], [0.0; 2]);
         for _ in 0..12 {
             let previous = path.current[0].unwrap();
             path.advance(&problem, [Some(b), None], 1.0 / 60.0).unwrap();

@@ -8,6 +8,9 @@ use vtuber_core::arm_tracking::{ArmImageLandmarks, ArmTrackingTarget};
 // During a sweep the solver already interpolates a camera interval. Let
 // the position reach most of a deliberate step in that same interval.
 const FAST_TAU_SEC: f32 = 0.008;
+// A projected wrist includes a forecast. Give the two poles time to
+// absorb changes in that forecast even during fast screen motion.
+const IMAGE_TAU_SEC: f32 = 0.024;
 // Monocular depth is less certain than motion in the image plane.
 const FAST_DEPTH_TAU_SEC: f32 = 0.018;
 const VELOCITY_TAU_SEC: f32 = 0.080;
@@ -172,6 +175,7 @@ pub(super) struct ArmPositionSmoother {
     first_stage: Vector3<f32>,
     motion: PlanarMotion,
     remaining_sec: f32,
+    segment_tau: Option<f32>,
     lead: Vector2<f32>,
     image: Option<(Vector2<f32>, Vector2<f32>)>,
     before_gap: Option<(Vector2<f32>, MonoTimeNs, Vector2<f32>)>,
@@ -184,6 +188,7 @@ impl ArmPositionSmoother {
             first_stage: position,
             motion: PlanarMotion::default(),
             remaining_sec: 0.0,
+            segment_tau: None,
             lead: Vector2::zeros(),
             before_gap: None,
             image: None,
@@ -195,6 +200,7 @@ impl ArmPositionSmoother {
         self.image = None;
         self.lead = Vector2::zeros();
         self.remaining_sec = if target.is_some() { 1.0 / 30.0 } else { 0.0 };
+        self.segment_tau = None;
         self.motion = target.map_or_else(PlanarMotion::default, |[x, y, _]| {
             self.motion.observed(Vector2::new(x, y), time)
         });
@@ -288,27 +294,23 @@ impl ArmPositionSmoother {
         };
         let incoming = self.motion.last_rate;
         self.observe(Some([estimate.x, estimate.y, wrist.z]), time);
-        // Two strides in the same direction can establish a sweep before
-        // the low-pass velocity catches up. Only the distance covered in
-        // *both* samples counts. A single jump or reversal has no support.
+        // Estimate speed across both strides. Alternating long and short
+        // measurements of a steady reach must not switch the forecast on
+        // and off. A stop or reversal has no forward support.
         let rate = self.motion.last_rate;
         let speed2 = incoming.norm_squared();
         if speed2 > QUIET_RATE.powi(2) {
             let agreement = incoming.dot(&rate);
-            let progress = agreement / speed2;
             if agreement > 0.0
                 && agreement.powi(2) > 0.75 * speed2 * rate.norm_squared()
                 && let Some(direction) = (incoming + rate).try_normalize(QUIET_RATE)
             {
                 let confirmed = direction.dot(&incoming).min(direction.dot(&rate));
-                let trust = ((confirmed - 0.55) / 0.75).clamp(0.0, 1.0);
-                let along = self.motion.trend.dot(&direction);
-                self.motion.trend += direction * ((confirmed.min(1.65) - along).max(0.0) * trust);
-            }
-            // Brake on a shrinking stride, including the very first one
-            // after a fast movement. Do not carry velocity through a stop.
-            if speed2 > 1.0 {
-                self.motion.trend *= ((progress - 0.55) / 0.40).clamp(0.0, 1.0);
+                let mean = ((incoming + rate) * 0.5).cap_magnitude(3.0 * confirmed);
+                // Two small fluctuations can agree by chance. Keep the
+                // sustained estimate until the pair resolves a real reach.
+                let trust = ((mean.norm() - 0.55) / 0.60).clamp(0.0, 1.0);
+                self.motion.trend = self.motion.trend.lerp(&mean, trust);
             }
         }
         self.image = Some((pixel, estimate));
@@ -329,7 +331,7 @@ impl ArmPositionSmoother {
             // Fade the forecast continuously at rest. The correction of
             // the measured position remains active even with zero lead.
             let power = self.motion.trend.norm_squared();
-            let cruise = self.motion.trend * (1.30 * power / (power + 0.55_f32.powi(2)));
+            let cruise = self.motion.trend * (power / (power + 0.55_f32.powi(2)));
             shift = cruise * seconds;
             let fast = ((rate.norm() - 1.25) / 1.75).clamp(0.0, 1.0);
             let steering = (rate - cruise).cap_magnitude(3.0);
@@ -353,7 +355,19 @@ impl ArmPositionSmoother {
         dt_sec: f32,
         quiet_tau: f32,
     ) -> Vector3<f32> {
-        let target = self.image.map_or(target, |(_, xy)| xy.push(target.z));
+        // Filter the complete projected goal. Injecting the forecast after
+        // the poles turned any change of lead into a full joint correction.
+        let (target, offset) = match self.image {
+            Some((_, xy)) => {
+                let aim = if self.remaining_sec > 0.0 {
+                    xy + self.lead
+                } else {
+                    xy
+                };
+                (aim.push(target.z), Vector2::zeros())
+            }
+            None => (target, self.lead),
+        };
         let tau = self.step(target, dt_sec, quiet_tau);
         if self.remaining_sec <= 0.0 {
             return self.position;
@@ -368,7 +382,7 @@ impl ArmPositionSmoother {
             sample(self.position.y, self.first_stage.y, target.y),
             self.position.z,
         );
-        endpoint + self.lead.push(0.0)
+        endpoint + offset.push(0.0)
     }
 
     fn step(&mut self, target: Vector3<f32>, dt_sec: f32, quiet_tau: f32) -> f32 {
@@ -385,17 +399,24 @@ impl ArmPositionSmoother {
         // the quiet time constant even with a large positional error.
         let distance = residual.xy().norm();
         let position_tau = if self.image.is_some() {
-            // Only relax the quiet band along a confirmed sweep.
             let advance = self.motion.trend.dot(&residual.xy()).clamp(0.0, 0.05);
-            let excess = ((distance + advance - 0.050) / 0.018).max(0.0);
+            let excess = ((distance + advance - 0.015) / 0.032).max(0.0);
             quiet_tau / (1.0 + excess * excess)
         } else {
             response(distance)
         };
-        let planar_tau = self
+        let mut planar_tau = self
             .motion
             .time_constant(quiet_tau)
             .min(position_tau.max(FAST_TAU_SEC));
+        if self.image.is_some() {
+            planar_tau = planar_tau.max(IMAGE_TAU_SEC);
+            // Keep the same two poles until this sample's deadline. A new
+            // bandwidth halfway through would move the shared IK endpoint.
+            if self.remaining_sec > 0.0 {
+                planar_tau = *self.segment_tau.get_or_insert(planar_tau);
+            }
+        }
         if dt_sec == 0.0 {
             return planar_tau;
         }
@@ -422,13 +443,9 @@ impl ArmPositionSmoother {
 /// the old output, first pole and target: a held step cannot overshoot even
 /// while its response returns to the quiet setting.
 fn cascade_step(position: f32, first: f32, target: f32, dt: f32, tau: f32) -> (f32, f32) {
-    let elapsed = dt / tau;
-    let decay = (-elapsed).exp();
-    let first_error = first - target;
-    (
-        target + (position - target + first_error * elapsed) * decay,
-        target + first_error * decay,
-    )
+    let (value, first) =
+        crate::filter::damped::cascade_errors(position - target, first - target, dt, tau);
+    (target + value, target + first)
 }
 
 #[cfg(test)]
@@ -615,6 +632,54 @@ mod tests {
         };
         wrist.observe_wrist(Some(arm), Some(view), MonoTimeNs(frame * 33_333_333));
         wrist.aim_at(0.08, 0.36);
+    }
+
+    #[test]
+    fn image_turn_keeps_its_first_sample_response() {
+        let mut wrist = ArmPositionSmoother::new(Vector3::new(0.0, -0.2, 0.4));
+        let mut last = 0.0;
+        let sweep = [0.0, 0.08, 0.16, 0.24, 0.32, 0.40, 0.32, 0.24, 0.16, 0.16];
+        for (frame, x) in sweep.into_iter().enumerate() {
+            observe_image(&mut wrist, x, frame as u64);
+            let target = Vector3::new(x, -0.2, 0.4);
+            let goal = wrist.step_for_ik(target, 1.0 / 60.0, 0.14);
+            let held = wrist.step_for_ik(target, 1.0 / 60.0, 0.14);
+            assert!((goal.x - held.x).abs() < 1e-6);
+            if frame == 1 {
+                assert!(goal.x > 0.05);
+            } else if frame == 6 {
+                assert!(goal.x < last - 0.06);
+            }
+            last = goal.x;
+        }
+    }
+
+    #[test]
+    fn uneven_image_strides_remain_smooth_through_the_ik_forecast() {
+        for ticks in [1, 2, 4] {
+            let mut wrist = ArmPositionSmoother::new(Vector3::new(0.0, -0.2, 0.4));
+            let mut last = 0.0;
+            // Same travel as a steady 0.04 arm lengths per camera interval,
+            // delivered in pairs of different sized steps.
+            for frame in 0..=14 {
+                let x = 0.04 * frame as f32 + 0.025 * (frame % 2) as f32;
+                observe_image(&mut wrist, x, frame);
+                let target = Vector3::new(x, -0.2, 0.4);
+                let dt = 1.0 / (30 * ticks) as f32;
+                let goal = wrist.step_for_ik(target, dt, 0.14);
+                for _ in 1..ticks {
+                    let held = wrist.step_for_ik(target, dt, 0.14);
+                    assert!((goal.x - held.x).abs() < 1e-6);
+                }
+                if frame > 0 {
+                    assert!(goal.x > last);
+                }
+                if frame >= 5 {
+                    assert!((0.03..0.05).contains(&(goal.x - last)));
+                }
+                last = goal.x;
+            }
+        }
     }
 
     #[test]

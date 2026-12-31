@@ -736,7 +736,9 @@ impl<'a> Problem<'a> {
         started: std::time::Instant,
     ) -> ([Option<ArmJoints>; 2], SolveStatus) {
         match self.prepare() {
-            Ok(problem) => problem.iterate(seed, 1, 1.0e-3, Some(started)).await,
+            // Keep sub-milliradian camera steps visible instead of saving
+            // them up for a larger correction several frames later.
+            Ok(problem) => problem.iterate(seed, 1, 1.0e-4, Some(started)).await,
             Err(error) => (seed, SolveStatus::InvalidGeometry(error)),
         }
     }

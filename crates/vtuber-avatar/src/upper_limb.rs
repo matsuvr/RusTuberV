@@ -70,6 +70,33 @@ impl ArmCandidate {
 }
 
 impl ArmJoints {
+    /// Smooth small corrections against the last displayed velocity,
+    /// even when a camera sample is repeated or arrives early.
+    pub(super) fn smooth_output(
+        self,
+        mut solved: Self,
+        displayed: [f32; 9],
+        priority: f32,
+    ) -> Self {
+        use crate::upper_limb_solver::MAX_STEP_RADIANS;
+        let activity = (priority * 4.0).min(1.0);
+        // Release the quiet response on a new reach, even from rest.
+        let onset = (priority / 0.012).powi(2);
+        for ((end, now), velocity) in solved.angles.iter_mut().zip(self.angles).zip(displayed) {
+            let step = *end - now;
+            let carry = velocity.clamp(step.min(0.0), step.max(0.0));
+            // Small IK corrections need damping even below the wrist noise
+            // radius. During a reach, preserve an established stride instead.
+            let quiet = 0.84 / (1.0 + (step / 0.028).powi(4) + onset);
+            let power = velocity.powi(4);
+            let motion = power / (power + 0.01_f32.powi(4));
+            let reach = (0.05 + 0.90 * motion) / (1.0 + (step / MAX_STEP_RADIANS).powi(2));
+            *end -= quiet.max(reach * activity) * (step - carry);
+        }
+        solved.bound();
+        solved
+    }
+
     pub(super) const REACH_SCALE: f32 = 2.0 / 3.0;
 
     /// Give a resolved reach up to 0.5 radians per camera interval in

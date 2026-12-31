@@ -114,7 +114,7 @@ fn a_reversing_upper_arm_transports_the_current_bend_without_the_old_velocity() 
 }
 
 #[test]
-fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
+fn displayed_wrist_damps_alternating_bends_then_tracks_a_sweep_through_loss() {
     use vtuber_core::arm_tracking::{
         ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmTrackingTarget, ArmTrackingTargets,
     };
@@ -138,12 +138,18 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
             fingers: None,
         }
     };
-    let mut wrists = Vec::new();
-    for seq in 1..=70 {
-        let visible = seq <= 40 || (46..=48).contains(&seq);
+    let mut motion = Vec::new();
+    for seq in 1_u64..=100 {
+        let visible = seq <= 40 || (46..=48).contains(&seq) || seq > 70;
         let guided = (49..=60).contains(&seq);
-        let fading = seq > 62;
-        let bend = if seq >= 46 {
+        let fading = (63..=70).contains(&seq);
+        let bend = if seq > 70 {
+            // After reacquisition, deliver two intervals of travel at once.
+            0.7 + 0.115 * (seq.saturating_sub(75) / 2) as f32
+        } else if (16..=29).contains(&seq) {
+            // Alternate around the same pose, then hold still before the sweep.
+            0.7 + if seq % 2 == 0 { 0.12 } else { -0.12 }
+        } else if seq >= 46 {
             0.88 // The hand reversed while hidden.
         } else if visible {
             0.7 + 0.07 * (seq.min(40_u64).saturating_sub(32)) as f32
@@ -201,17 +207,18 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
         };
         update_after_worker(&mut app);
         update_after_worker(&mut app);
+        let position = |entity| {
+            app.world()
+                .get::<GlobalTransform>(entity)
+                .unwrap()
+                .translation()
+        };
+        let wrist = position(right.hand);
+        motion.push(wrist);
         if seq >= 39 {
             let state = app.world().resource::<UpperLimbState>();
             assert_eq!(state.motion[1].coast.is_some(), !visible);
             assert!(state.path.current[1].unwrap().valid());
-            let position = |entity| {
-                app.world()
-                    .get::<GlobalTransform>(entity)
-                    .unwrap()
-                    .translation()
-            };
-            let wrist = position(right.hand);
             assert!(
                 (wrist.distance(position(right.lower_arm)) - right.rest.forearm_length).abs()
                     < 2e-6
@@ -226,9 +233,20 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
                 assert!((goal.elbow.unwrap() - origin).distance(projected[0]) < 1e-5);
                 assert!((goal.wrist - origin).distance(projected[1]) < 1e-5);
             }
-            wrists.push(wrist);
         }
     }
+    let jitter = motion[16..29]
+        .windows(2)
+        .map(|w| w[0].distance(w[1]))
+        .sum::<f32>()
+        / 12.0;
+    // The sweep starts on observation 33. Check both onset and total travel.
+    let start = motion[31];
+    assert!(jitter < 0.015, "mean wrist step {jitter} m");
+    assert!(start.distance(motion[32]) > 0.0075);
+    assert!(start.distance(motion[33]) > 0.022);
+    assert!(start.distance(motion[39]) > 0.13);
+    let wrists = &motion[38..];
     let velocity = wrists[1] - wrists[0];
     assert!(velocity.length() > 1e-4);
     assert!(velocity.dot(wrists[2] - wrists[1]) > 0.0);
@@ -239,6 +257,120 @@ fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
     // Losing both joints must not send the hand back to an old anchor.
     assert!(wrists[21].y > wrists[14].y + 0.01, "{:?}", &wrists[14..]);
     assert!(wrists[21].distance(wrists[23]) < 1e-5);
+
+    // Check speed changes on the final hand bone, alongside total travel
+    // so that slowing the entire reach cannot pass as smoother movement.
+    let reach = &motion[77..100];
+    let mean_step_change = reach
+        .windows(3)
+        .map(|p| (p[2] - p[1]).distance(p[1] - p[0]))
+        .sum::<f32>()
+        / (reach.len() - 2) as f32;
+    assert!(mean_step_change < 0.008, "{mean_step_change} m");
+    assert!(motion[77].distance(motion[99]) > 0.28);
+}
+
+#[test]
+fn slow_image_sweep_moves_the_displayed_hand_continuously() {
+    use vtuber_core::arm_tracking::{ArmImageLandmarks, PoseInferenceTrace};
+    for (stride, noise) in [(0.0006, 0.0), (0.004, 0.025), (0.012, 0.04), (0.020, 0.03)] {
+        let (mut app, root, left, right) = rig();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f32(RENDER_INTERVAL_SECONDS),
+        ));
+        let generation = app.world().get::<AvatarBinding>(root).unwrap().generation;
+        app.world_mut().resource_mut::<ArmSourceSelection>().mode = ArmPoseSourceKind::TrackedPose;
+        let mut tracking = ArmTrackingState::new();
+        let mut path = Vec::new();
+        let profile = ArmTrackingProfile::default();
+        let point = |v: Vec3| PoseWorldLandmark {
+            meters: [v.x, -v.y, -v.z],
+            visibility: Some(1.0),
+            presence: Some(1.0),
+        };
+        for tick in 0..180_u64 {
+            // One late camera frame in four. The display gets 3, 1, 2, 2 ticks per image.
+            let sample = (tick - u64::from(tick % 8 == 2)) / 2;
+            let elapsed = sample.saturating_sub(30);
+            let error = noise * (elapsed as f32 * 1.5).sin();
+            let bend = 0.8 + stride * elapsed as f32 + error;
+            let pose = crate::upper_limb::tests::state(0.6, 0.8, -0.2, bend)
+                .forward(&left)
+                .unwrap();
+            let arm = ArmLandmarks {
+                shoulder: point(pose.shoulder),
+                elbow: point(pose.elbow),
+                wrist: point(pose.wrist),
+                hand: Some(HandWorldLandmarks {
+                    landmarks: [point(Vec3::ZERO); 21],
+                    handedness_score: None,
+                }),
+            };
+            let project = |v: Vec3| {
+                let p = (v - pose.shoulder) * 0.4;
+                [0.5 + p.x, 0.5 - p.y]
+            };
+            let image = ArmImageLandmarks {
+                shoulder: project(pose.shoulder),
+                elbow: project(pose.elbow),
+                wrist: project(pose.wrist),
+            };
+            let captured = vtuber_core::MonoTimeNs(sample * 1_000_000_000 / 30);
+            let frame = PoseArmFrame {
+                source_seq: vtuber_core::FrameSeq(sample + 1),
+                captured_at: captured,
+                inference_finished_at: captured,
+                trace: Some(PoseInferenceTrace {
+                    image_size: [512, 512],
+                    started_at: captured,
+                    pose_interval: [captured; 2],
+                    hand_pending: false,
+                    hand_interval: None,
+                    detected_hands: Some(1),
+                    pose_image: [Some(image), None],
+                    hand_image: [None; 2],
+                }),
+                observation: Some(PoseArmObservation {
+                    hips: None,
+                    left: arm,
+                    right: ArmLandmarks { hand: None, ..arm },
+                }),
+            };
+            let now = vtuber_core::MonoTimeNs(tick * 1_000_000_000 / 60);
+            let (next, control) = step_arm_tracking(&tracking, Some(&frame), now, &profile);
+            tracking = next;
+            *app.world_mut().resource_mut::<TrackedArmControl>() = TrackedArmControl {
+                generation: Some(generation),
+                frame: control,
+                view_to_model: Quat::IDENTITY,
+            };
+            update_after_worker(&mut app);
+            let wrist = app
+                .world()
+                .get::<GlobalTransform>(right.hand)
+                .unwrap()
+                .translation();
+            path.push(wrist);
+        }
+        // Compare changes in displacement with the mean step on the same bone.
+        // Retain the travel of the underlying arc, including at sub-milliradian speed.
+        let sweep = &path[102..];
+        let mean_step =
+            sweep.windows(2).map(|p| p[1].distance(p[0])).sum::<f32>() / (sweep.len() - 1) as f32;
+        let change = (sweep
+            .windows(3)
+            .map(|p| (p[2] - p[1]).distance_squared(p[1] - p[0]))
+            .sum::<f32>()
+            / (sweep.len() - 2) as f32)
+            .sqrt();
+        let expected = 2.0 * right.rest.forearm_length * (38.0 * stride / 2.0).sin();
+        assert!(path[179].distance(path[102]) > 0.8 * expected);
+        assert!(
+            change < 0.22 * mean_step,
+            "{stride}: {}",
+            change / mean_step
+        );
+    }
 }
 
 #[test]

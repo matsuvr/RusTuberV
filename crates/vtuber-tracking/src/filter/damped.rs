@@ -1,11 +1,10 @@
 //! Shared critically damped second-order step for tracked-channel smoothing.
 //!
 //! These primitives reconstruct a continuous signal from a held observation
-//! on the render clock. The arm position cascade has the same response at a
-//! fixed tau; it stores both pole positions to also permit a changing planar
-//! bandwidth without carrying velocity from a different time constant.
+//! on the render clock. Head and arm positions retain both pole positions
+//! to change bandwidth without carrying velocity from another time constant.
 //!
-//! Callers of these primitives use a fixed per-channel time constant. It is not
+//! Callers of the velocity-based springs use a fixed time constant. It is not
 //! stretched by how fast the observations move: a hand that really is moving
 //! fast is not an outlier, and treating its speed as evidence of a jump slowed
 //! exactly the motion that needed to follow. Discontinuities are handled where
@@ -31,6 +30,17 @@ use nalgebra::{Quaternion, UnitQuaternion, Vector3};
 ///
 /// Larger gaps are clamped so a stale observation cannot fully snap the output.
 pub const DEFAULT_MAX_DT_SEC: f32 = 0.5;
+
+/// Exact step of two equal first-order poles, in coordinates relative to
+/// the target. The head uses rotation vectors and the arm uses distances.
+pub(crate) fn cascade_errors<T>(value: T, first: T, dt: f32, tau: f32) -> (T, T)
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let elapsed = dt / tau;
+    let decay = (-elapsed).exp();
+    ((value + first * elapsed) * decay, first * decay)
+}
 
 /// One critically damped second-order step toward a target error.
 ///

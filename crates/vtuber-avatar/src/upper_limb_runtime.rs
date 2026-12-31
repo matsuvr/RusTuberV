@@ -37,6 +37,7 @@ fn solve_due(fresh: bool, camera: bool, elapsed: f32) -> bool {
 #[derive(Clone, Copy, Default)]
 struct ArmMotion {
     sample: Option<ArmJoints>,
+    display_step: [f32; 9],
     displayed: Option<[Vec2; 2]>,
     forecast: Option<ArmForecast>,
     elapsed: f32,
@@ -235,7 +236,6 @@ pub struct UpperLimbState {
     neutral: Option<NeutralSolution>,
     recovery_seed: Option<[Option<ArmJoints>; 2]>,
     solve_elapsed: f32,
-    sample_age: f32,
     reach_priority: [f32; 2],
     previous_anchor: [Option<ArmJoints>; 2],
     motion: [ArmMotion; 2],
@@ -628,7 +628,6 @@ pub fn update_upper_limb_targets(
         (None, None) => false,
         _ => true,
     };
-    let tracking_wrist = goals.iter().flatten().any(|goal| goal.weight.wrist > 0.0);
     let camera_wrist = goals.iter().flatten().any(|goal| goal.view_axis.is_some());
     // Reserve the first display slot for the admitted neutral pose, even
     // when both the startup solve and the first camera step finish quickly.
@@ -638,7 +637,6 @@ pub fn update_upper_limb_targets(
         &problem,
         goals,
         body_changed,
-        tracking_wrist,
         source_seq,
         time.delta_secs(),
     );
@@ -738,20 +736,12 @@ pub fn update_upper_limb_targets(
                 _ => 0.0,
             };
         }
-        // Keep the source clock with this solve, including a worker yield.
-        // A later input must not shorten a path prepared for an older image.
-        state.sample_age = tracked
-            .frame
-            .as_ref()
-            .filter(|f| camera_wrist && Some(f.source_seq) == source_seq)
-            .map_or(0.0, |f| {
-                f.produced_at.0.saturating_sub(f.captured_at.0) as f32 * 1e-9
-            });
         state.solve_elapsed = 0.0;
         let busy = initializing || state.path.busy() || cached_neutral.is_none();
         let mut task = Box::pin(prepare_step(SolveInput {
             chains,
             goals: goals_for_step,
+            display_step: state.motion.map(|motion| motion.display_step),
             coast,
             neutral_goals,
             geometry,
@@ -773,7 +763,7 @@ pub fn update_upper_limb_targets(
             local_step_this_tick(task.as_mut(), camera_wrist, busy, frame_seconds)
         {
             state.queued = Some(prepared);
-            status = adopt_path(&mut state, status, tracking_wrist, frame_seconds);
+            status = adopt_path(&mut state, status);
         } else {
             state.pending = Some(PendingSolve {
                 obsolete,
@@ -795,6 +785,20 @@ pub fn update_upper_limb_targets(
         tracking_to_rest.inverse(),
         time.delta_secs(),
     );
+    // Measure what actually reached the screen, including a redirected
+    // half segment. Express that velocity in radians per solver interval.
+    if time.delta_secs() > 0.0 {
+        let scale = SOLVE_INTERVAL_SECONDS / time.delta_secs();
+        let displayed = state.path.current;
+        for ((motion, old), new) in state.motion.iter_mut().zip(current).zip(displayed) {
+            if let (Some(before), Some(after)) = (old, new) {
+                let deltas = motion.display_step.iter_mut().zip(before.angles);
+                for ((step, a), b) in deltas.zip(after.angles) {
+                    *step = (b - a) * scale;
+                }
+            }
+        }
+    }
     if let Some(body) = &state.path.body {
         let mut transforms = transform_queries.p1();
         for (bone, local) in body.locals() {
@@ -1074,7 +1078,6 @@ fn accept_completed_step(
     problem: &Problem<'_>,
     goals: [Option<ArmGoal>; 2],
     body_changed: bool,
-    tracking_wrist: bool,
     source_seq: Option<vtuber_core::FrameSeq>,
     delta_seconds: f32,
 ) -> (SolveStatus, f32) {
@@ -1130,7 +1133,7 @@ fn accept_completed_step(
             }
         }
     }
-    status = adopt_path(state, status, tracking_wrist, frame_seconds);
+    status = adopt_path(state, status);
     if state.pending.is_none()
         && state.queued.is_none()
         && state.solved_goals == Some(goals)
@@ -1144,22 +1147,7 @@ fn accept_completed_step(
     (status, frame_seconds)
 }
 
-/// Align movement with the original camera interval. At rest keep both
-/// display samples. The angular travel bound in JointPath::retime always
-/// takes precedence over this deadline.
-fn camera_playback(age: f32, waited: f32, priority: f32) -> f32 {
-    let active = (priority * 4.0).min(1.0);
-    let elapsed = age.min(RENDER_INTERVAL_SECONDS) * active;
-    let lead = RENDER_INTERVAL_SECONDS * (1.0 - (1.0 - priority).powi(2));
-    (SOLVE_INTERVAL_SECONDS - waited - elapsed.max(lead)).max(RENDER_INTERVAL_SECONDS)
-}
-
-fn adopt_path(
-    state: &mut UpperLimbState,
-    mut status: SolveStatus,
-    tracking_wrist: bool,
-    frame_seconds: f32,
-) -> SolveStatus {
+fn adopt_path(state: &mut UpperLimbState, mut status: SolveStatus) -> SolveStatus {
     // A frame may cross the endpoint. Carry its remaining time into the
     // prefetched path instead of rounding every camera interval up to a tick.
     if !state.path.busy()
@@ -1175,20 +1163,11 @@ fn adopt_path(
             if state.solved_goals.is_none() {
                 prepared.path.transition_seconds = state.path.transition_seconds;
             }
-            // Resample the reach across the camera interval. Avoid a
-            // stop at every other display tick, even for tiny motions.
             let camera = state
                 .solved_goals
                 .unwrap_or_default()
                 .map(|g| g.is_some_and(|g| g.view_axis.is_some()));
-            let playback = if tracking_wrist {
-                let waited = (state.solve_elapsed - frame_seconds).max(0.0);
-                let [left, right] = state.reach_priority;
-                camera_playback(state.sample_age, waited, left.max(right))
-            } else {
-                SOLVE_INTERVAL_SECONDS
-            };
-            prepared.path.retime(playback, camera, state.reach_priority);
+            prepared.path.retime(camera, state.reach_priority);
             // Measure velocity from one observation to the next. A
             // refinement on a held sample is not a camera displacement.
             if state.source_seq != prepared.source_seq {
@@ -1288,6 +1267,7 @@ fn apply_arm_targets(
 struct SolveInput {
     chains: [Option<crate::arm::ArmChainBinding>; 2],
     goals: [Option<ArmGoal>; 2],
+    display_step: [[f32; 9]; 2],
     coast: [Option<ArmJoints>; 2],
     neutral_goals: [Option<ArmGoal>; 2],
     geometry: std::sync::Arc<crate::collision::CollisionGeometry>,
@@ -1310,6 +1290,7 @@ async fn prepare_step(input: SolveInput) -> PreparedStep {
     let SolveInput {
         chains,
         goals,
+        display_step,
         coast,
         neutral_goals,
         geometry,
@@ -1460,10 +1441,23 @@ async fn prepare_step(input: SolveInput) -> PreparedStep {
         && unfinished(seed, next, status))
     .then_some(next);
     if matches!(status, SolveStatus::Feasible { .. }) {
-        for ((arm, start), predicted) in next.iter_mut().zip(anchor).zip(coast) {
+        for ((((arm, start), predicted), camera), step) in next
+            .iter_mut()
+            .zip(anchor)
+            .zip(coast)
+            .zip(fit.goals.into_iter().zip(fit.chains))
+            .zip(display_step)
+        {
             // A required contact restoration takes precedence over inertia.
             if predicted.is_some() && *arm == start {
                 *arm = predicted;
+            } else if let (Some(solved), Some(from), (Some(goal), Some(chain))) =
+                (arm, start, camera)
+                && goal.view_axis.is_some()
+                && path.transition_seconds.is_none()
+            {
+                // Smooth the final IK result before the continuous path check.
+                *solved = from.smooth_output(*solved, step, goal.reach_priority(chain));
             }
         }
     }
@@ -1559,14 +1553,43 @@ mod tests {
     };
 
     #[test]
-    fn late_arrival_spends_only_unused_interpolation_time() {
-        let tick = RENDER_INTERVAL_SECONDS;
-        let early = camera_playback(0.0, 0.0, 0.25);
-        let late = camera_playback(0.8 * tick, 0.0, 0.25);
-        assert!(tick < late && late < early);
-        assert_eq!(camera_playback(tick, 0.0, 0.0), 2.0 * tick);
-        assert_eq!(camera_playback(tick, tick, 1.0), tick);
-        assert_eq!(camera_playback(0.0, tick, 0.25), tick);
+    fn fast_camera_sweep_moves_the_displayed_wrist_on_every_render_tick() {
+        use crate::upper_limb::tests::{chain, state};
+        let arm = chain(ArmSide::Left);
+        let problem = Problem {
+            chains: [Some(&arm), None],
+            goals: [None, None],
+            geometry: &Default::default(),
+            body: &Default::default(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let pose = |bend| [Some(state(0.6, 0.8, -0.2, bend)), None];
+        let wrist =
+            |joints: [Option<ArmJoints>; 2]| joints[0].unwrap().forward(&arm).unwrap().wrist;
+        let obsolete = std::sync::atomic::AtomicBool::new(false);
+        for ticks in [1, 2, 4] {
+            let dt = SOLVE_INTERVAL_SECONDS / ticks as f32;
+            let mut path = JointPath::default();
+            path.advance(&problem, pose(0.7), 0.0).unwrap();
+            for bend in [0.9, 1.1, 1.3, 1.1, 0.9] {
+                let target = pose(bend);
+                let mut last = wrist(path.current);
+                let end = wrist(target);
+                let stride = last.distance(end) / ticks as f32;
+                assert!(path.plan(&problem, target, &obsolete).unwrap());
+                path.retime([true, false], [1.0, 0.0]);
+                for _ in 0..ticks {
+                    path.advance(&problem, target, dt).unwrap();
+                    let next = wrist(path.current);
+                    let step = next.distance(last);
+                    assert!((step - stride).abs() < stride * 0.1, "{step} vs {stride}");
+                    assert!((next - last).dot(end - last) > 0.0);
+                    last = next;
+                }
+                assert_eq!(path.current, target);
+            }
+        }
     }
 
     #[test]
@@ -1684,7 +1707,6 @@ mod tests {
             &problem,
             goals,
             false,
-            tracking,
             Some(vtuber_core::FrameSeq(if fresh { 2 } else { 1 })),
             RENDER_INTERVAL_SECONDS,
         );
@@ -2125,7 +2147,6 @@ mod tests {
                 &mut state,
                 &problem,
                 [None, None],
-                false,
                 false,
                 Some(vtuber_core::FrameSeq(3)),
                 1.0 / 60.0,

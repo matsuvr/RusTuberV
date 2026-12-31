@@ -340,6 +340,20 @@ fn goal(joints: ArmJoints, chain: &ArmChainBinding) -> ArmGoal {
 }
 
 #[test]
+fn camera_output_keeps_a_sweep_and_changes_direction_on_the_first_step() {
+    let bend = |angle| state(0.8, 0.9, -0.3, angle);
+    let now = bend(1.0);
+    assert!(now.smooth_output(bend(1.1), [0.0; 9], 1.0).angles[3] > 1.09);
+    let mut step = [0.0; 9];
+    step[3] = 0.15;
+    let output = |angle| now.smooth_output(bend(angle), step, 1.0).angles[3];
+    assert_eq!(output(1.15), 1.15);
+    assert_eq!(output(1.0), 1.0);
+    assert!(output(0.65) < 0.8);
+    assert!((0.96..1.0).contains(&output(0.9)));
+}
+
+#[test]
 fn a_joint_forecast_only_extends_a_confirmed_sweep_in_the_image_plane() {
     for side in [ArmSide::Left, ArmSide::Right] {
         let chain = chain(side);

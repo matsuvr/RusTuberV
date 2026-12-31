@@ -1,10 +1,12 @@
-# Build the x64 MSIX for Microsoft Store submission.
+# Build the x64 Microsoft Store MSIX and optionally the BOOTH setup ZIP.
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.0.1',
+    [string]$Version = '1.0.2',
     [string]$NdiSdk = 'C:\Program Files\NDI\NDI 6 SDK',
     [string]$MsysRoot = 'C:\msys64',
-    [string]$WindowsSdkBin
+    [string]$WindowsSdkBin,
+    [int]$Jobs = 1,
+    [switch]$Booth
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -13,6 +15,16 @@ $packageBase = Join-Path $root "release/win-RusTuberV-$Version-x64"
 $package = "$packageBase-msix"
 $inputs = Join-Path $root 'release/inputs'
 $artifact = "$packageBase.msix"
+if ($Booth) {
+    $makeNsis = (Get-Item -LiteralPath "${env:ProgramFiles(x86)}\NSIS\makensis.exe").FullName
+    $setup = "$packageBase-setup.exe"
+    $zip = "$packageBase.zip"
+    foreach ($file in $setup, $zip) {
+        if ((Test-Path -LiteralPath $file) -or (Test-Path -LiteralPath "$file.sha256")) {
+            throw "Release artifact already exists: $file"
+        }
+    }
+}
 if (Test-Path -LiteralPath $package) { throw "Package already exists: $package" }
 if ((Test-Path -LiteralPath $artifact) -or (Test-Path -LiteralPath "$artifact.sha256")) {
     throw "Release artifact already exists: $artifact"
@@ -44,7 +56,7 @@ $compiler = & (Join-Path $MsysRoot 'clang64/bin/rustc.exe') -V
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read compiler version' }
 $env:NDI_SDK_DIR = $NdiSdk
 $env:NDI_RUNTIME_DLL = Join-Path $NdiSdk 'Bin/x64/Processing.NDI.Lib.x64.dll'
-& "$PSScriptRoot/cargo-windows.ps1" -MsysRoot $MsysRoot -CargoArguments @('build', '--quiet', '--release', '--locked', '-p', 'vtuber-desktop', '-j', '1')
+& "$PSScriptRoot/cargo-windows.ps1" -MsysRoot $MsysRoot -CargoArguments @('build', '--quiet', '--release', '--locked', '-p', 'vtuber-desktop', '-j', "$Jobs")
 $builtAt = [DateTime]::UtcNow.ToString('o')
 $executable = Join-Path $root 'target/llvm/x86_64-pc-windows-gnullvm/release/RusTuberV.exe'
 New-Item -ItemType Directory -Path "$package/assets/models", "$package/licenses", $inputs -Force | Out-Null
@@ -137,6 +149,29 @@ try {
 } finally {
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending }
 }
-"{0}  {1}" -f (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $artifact -Leaf) |
-    Set-Content -LiteralPath "$artifact.sha256" -Encoding ASCII
-Write-Output "Created $artifact"
+$artifacts = @($artifact)
+if ($Booth) {
+    # Use the same staged files. Uninstall only files shipped by the installer.
+    $remove = Join-Path $root "target/uninstall-$Version.nsh"
+    $commands = $files | ForEach-Object {
+        'Delete "$INSTDIR\{0}"' -f $_.FullName.Substring($package.Length + 1).Replace('$', '$$')
+    }
+    $directories = Get-ChildItem -LiteralPath $package -Directory -Recurse | Sort-Object FullName -Descending
+    $commands += $directories | ForEach-Object {
+        'RMDir "$INSTDIR\{0}"' -f $_.FullName.Substring($package.Length + 1).Replace('$', '$$')
+    }
+    try {
+        [IO.File]::WriteAllLines($remove, [string[]]$commands, [Text.Encoding]::UTF8)
+        & $makeNsis /V2 /WX "/DVERSION=$Version" "/DPACKAGE=$package" "/DOUTPUT=$setup" "/DREMOVE_LIST=$remove" "$PSScriptRoot/windows-installer.nsi"
+        if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
+    } finally {
+        Remove-Item -LiteralPath $remove -ErrorAction SilentlyContinue
+    }
+    Compress-Archive -LiteralPath $setup -DestinationPath $zip -CompressionLevel NoCompression
+    $artifacts += $setup, $zip
+}
+foreach ($file in $artifacts) {
+    "{0}  {1}" -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $file -Leaf) |
+        Set-Content -LiteralPath "$file.sha256" -Encoding ASCII
+    Write-Output "Created $file"
+}
