@@ -158,7 +158,7 @@ impl StageTimestamps {
 }
 
 /// Rate counter using a time window.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RateCounter {
     window_ns: u64,
     event_timestamps_ns: Vec<u64>,

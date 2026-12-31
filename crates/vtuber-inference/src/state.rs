@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use vtuber_core::metrics::RateCounter;
 use vtuber_core::types::{FrameSeq, MonoTimeNs, NormalizedRect};
 
 use crate::error::InferenceError;
@@ -66,6 +67,7 @@ pub struct InferenceWorkerStatus {
     /// Human-readable ROI lifecycle state.
     pub roi_state: Option<String>,
     metrics_state: InferenceMetricsState,
+    completions: Option<RateCounter>,
 }
 
 /// A failure that occurred at a specific worker lifecycle stage.
@@ -145,20 +147,33 @@ impl InferenceWorkerStatus {
         self.metrics_state.record_stage_duration(stage, duration);
     }
 
-    /// Records a successful inference frame.
-    pub fn record_processed(&mut self, seq: FrameSeq, finished_at: MonoTimeNs, duration: Duration) {
+    fn record_completion(&mut self, seq: FrameSeq, finished_at: MonoTimeNs, duration: Duration) {
         self.last_source_seq = Some(seq);
         self.last_finished_at = Some(finished_at);
         self.last_inference_duration = Some(duration);
+        self.completions
+            .get_or_insert_with(|| RateCounter::new(1_000_000_000))
+            .record(finished_at.0);
+    }
+
+    /// Completed inferences in the last second, including ordinary no-face results.
+    #[must_use]
+    pub fn completion_rate_hz(&mut self, now: MonoTimeNs) -> f32 {
+        self.completions.as_mut().map_or(0.0, |counter| {
+            counter.prune_and_calculate_rate_hz(now.0) as f32
+        })
+    }
+
+    /// Records a successful inference frame.
+    pub fn record_processed(&mut self, seq: FrameSeq, finished_at: MonoTimeNs, duration: Duration) {
+        self.record_completion(seq, finished_at, duration);
         self.frames_processed += 1;
         self.metrics_state.record_processed();
     }
 
     /// Records an ordinary no-face frame without treating it as a failure.
     pub fn record_no_face(&mut self, seq: FrameSeq, finished_at: MonoTimeNs, duration: Duration) {
-        self.last_source_seq = Some(seq);
-        self.last_finished_at = Some(finished_at);
-        self.last_inference_duration = Some(duration);
+        self.record_completion(seq, finished_at, duration);
         self.no_face_frames += 1;
         self.metrics_state.record_no_face();
     }
@@ -288,6 +303,18 @@ mod tests {
         assert_eq!(status.frames_processed, 1);
         assert_eq!(status.last_source_seq, Some(FrameSeq(7)));
         assert_eq!(status.last_finished_at, Some(MonoTimeNs(1000)));
+    }
+
+    #[test]
+    fn completion_rate_counts_every_result_between_polls_and_expires_each_one() {
+        let mut status = InferenceWorkerStatus::new();
+        status.record_processed(FrameSeq(1), MonoTimeNs(1_000_000_000), Duration::ZERO);
+        status.record_no_face(FrameSeq(3), MonoTimeNs(1_033_000_000), Duration::ZERO);
+        status.record_processed(FrameSeq(4), MonoTimeNs(1_066_000_000), Duration::ZERO);
+
+        assert_eq!(status.completion_rate_hz(MonoTimeNs(1_100_000_000)), 3.0);
+        assert_eq!(status.completion_rate_hz(MonoTimeNs(2_010_000_000)), 2.0);
+        assert_eq!(status.completion_rate_hz(MonoTimeNs(2_100_000_000)), 0.0);
     }
 
     #[test]

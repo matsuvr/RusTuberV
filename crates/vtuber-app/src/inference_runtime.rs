@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use vtuber_core::metrics::RateCounter;
 use vtuber_core::{
-    FaceTrackingOutcome, FaceTrackingSample, FrameSeq, LatestSlot, RawFaceObservation, VideoFrame,
+    FaceTrackingOutcome, FaceTrackingSample, LatestSlot, RawFaceObservation, VideoFrame,
     monotonic_now,
 };
 use vtuber_inference::InferenceStage;
@@ -212,11 +212,9 @@ pub fn inference_bridge_system(
     }
 }
 
-/// Local state used to derive the inference, detector, and landmark rates.
+/// Local state used to derive the detector and landmark rates.
 #[derive(Default)]
 pub(crate) struct InferenceRateState {
-    last_seq: Option<FrameSeq>,
-    rate: Option<RateCounter>,
     detector_last_count: u64,
     detector_rate: Option<RateCounter>,
     landmark_last_count: u64,
@@ -238,22 +236,9 @@ pub(crate) fn read_inference_output_system(
         orchestrator.fail_inference(error.to_string());
     }
     let mut status = inference.status();
-    let new_observation = match (status.last_source_seq, status.last_finished_at) {
-        (Some(seq), Some(finished_at)) if rates.last_seq != Some(seq) => Some((seq, finished_at.0)),
-        _ => None,
-    };
-    if let Some((seq, finished_at)) = new_observation {
-        rates
-            .rate
-            .get_or_insert_with(|| RateCounter::new(1_000_000_000))
-            .record(finished_at);
-        rates.last_seq = Some(seq);
-    }
-    let now = monotonic_now().0;
-    diagnostics.inference_rate = rates
-        .rate
-        .get_or_insert_with(|| RateCounter::new(1_000_000_000))
-        .prune_and_calculate_rate_hz(now) as f32;
+    let poll_time = monotonic_now();
+    diagnostics.inference_rate = status.completion_rate_hz(poll_time);
+    let now = poll_time.0;
     diagnostics.inference_state = format!("{:?}", status.state);
     diagnostics.inference_last_source_seq = status.last_source_seq.map(|seq| seq.0);
     diagnostics.inference_frames_processed = status.frames_processed;
@@ -423,7 +408,7 @@ fn inference_error_code(failure: &vtuber_inference::WorkerFailure) -> &'static s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vtuber_core::MonoTimeNs;
+    use vtuber_core::{FrameSeq, MonoTimeNs};
     use vtuber_inference::{FailureStage, InferenceError, WorkerFailure};
 
     fn failure(stage: FailureStage, error: InferenceError) -> WorkerFailure {
