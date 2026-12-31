@@ -124,6 +124,7 @@ impl MediaPipePoseRuntime {
             image_size: [frame.width, frame.height],
             started_at,
             pose_interval: [pose_started, pose_finished],
+            hand_pending: false,
             hand_interval: None,
             detected_hands: None,
             pose_image: decoded.image,

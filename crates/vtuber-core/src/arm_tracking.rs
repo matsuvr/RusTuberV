@@ -2,6 +2,11 @@
 
 use crate::{FrameSeq, MonoTimeNs};
 
+/// Flexion of the arm model's fixed elbow hinge.
+pub const ELBOW_FLEXION_LIMIT_RAD: f32 = 130.0_f32.to_radians();
+/// Total wrist bend permitted about the two wrist axes.
+pub const WRIST_BEND_LIMIT_RAD: f32 = std::f32::consts::FRAC_PI_4;
+
 /// A world landmark in a task's camera-aligned, unmirrored basis.
 ///
 /// Coordinates are in meters: X is image-right, Y is down, and smaller Z is
@@ -102,6 +107,9 @@ pub struct PoseInferenceTrace {
     pub started_at: MonoTimeNs,
     /// Immediately before and after the Pose VIDEO call.
     pub pose_interval: [MonoTimeNs; 2],
+    /// Pose is ready and the same image's hand task is still outstanding.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub hand_pending: bool,
     /// Immediately before and after the optional Hand VIDEO call.
     pub hand_interval: Option<[MonoTimeNs; 2]>,
     /// Number of hands before pairing. None when Hand was skipped.
@@ -270,6 +278,18 @@ pub struct ArmBlendWeights {
     pub right: ArmBlendWeight,
 }
 
+/// Positional evidence accepted for one arm of the current camera image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArmPositionSource {
+    /// No current reach or usable upper-arm observation.
+    #[default]
+    Missing,
+    /// A visible elbow transports the last forearm without measuring the wrist.
+    ElbowOnly,
+    /// An accepted wrist position, independently of finger visibility.
+    Wrist,
+}
+
 /// One observation's result, ready for the avatar's existing arm compositor.
 ///
 /// The source sequence and capture time belong to the camera image the targets
@@ -288,6 +308,8 @@ pub struct ArmControlFrame {
     pub produced_at: MonoTimeNs,
     /// Latest per-side targets, held across short losses.
     pub targets: ArmTrackingTargets,
+    /// Current left/right evidence. A held target can retain full weight.
+    pub position_source: [ArmPositionSource; 2],
     /// Per-side per-channel confidence in the targets.
     pub weights: ArmBlendWeights,
 }
@@ -394,6 +416,7 @@ mod tests {
             fingers: None,
         };
         let frame = ArmControlFrame {
+            position_source: Default::default(),
             thorax: None,
             source_seq: FrameSeq(1),
             captured_at: MonoTimeNs(2),

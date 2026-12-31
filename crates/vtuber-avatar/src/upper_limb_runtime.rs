@@ -1045,7 +1045,8 @@ mod tests {
     use crate::arm::{ArmChainBinding, ArmSide, RestSpaceBonePose};
     use bevy_vrm1::prelude::RestTransform;
     use vtuber_core::arm_tracking::{
-        ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmTrackingTarget, ArmTrackingTargets,
+        ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmPositionSource, ArmTrackingTarget,
+        ArmTrackingTargets,
     };
 
     #[test]
@@ -1326,6 +1327,7 @@ mod tests {
             generation: Some(generation),
             view_to_model: Quat::IDENTITY,
             frame: Some(ArmControlFrame {
+                position_source: [ArmPositionSource::Wrist, ArmPositionSource::Missing],
                 thorax: None,
                 source_seq: vtuber_core::FrameSeq(2),
                 captured_at: vtuber_core::MonoTimeNs(2),
@@ -1471,6 +1473,7 @@ mod tests {
             generation: Some(generation),
             view_to_model: Quat::IDENTITY,
             frame: Some(ArmControlFrame {
+                position_source: [ArmPositionSource::Wrist, ArmPositionSource::Missing],
                 thorax: None,
                 source_seq: vtuber_core::FrameSeq(1),
                 captured_at: vtuber_core::MonoTimeNs(1),
@@ -1561,6 +1564,7 @@ mod tests {
             generation: Some(generation),
             view_to_model: Quat::IDENTITY,
             frame: Some(ArmControlFrame {
+                position_source: [ArmPositionSource::Wrist; 2],
                 thorax: Some(vtuber_core::arm_tracking::ThoraxTarget {
                     rotation: Quat::IDENTITY.to_array(),
                     shoulder_offsets: [[0.03, 0.04, 0.08], [-0.03, 0.04, 0.08]],
@@ -1687,6 +1691,7 @@ mod tests {
                 generation: Some(generation),
                 view_to_model: Quat::IDENTITY,
                 frame: Some(ArmControlFrame {
+                    position_source: [ArmPositionSource::Wrist, ArmPositionSource::Missing],
                     source_seq: vtuber_core::FrameSeq(1),
                     captured_at: vtuber_core::MonoTimeNs(1),
                     produced_at: vtuber_core::MonoTimeNs(1),
@@ -1751,6 +1756,7 @@ mod tests {
             .forward(&left_a)
             .unwrap();
         let frame = ArmControlFrame {
+            position_source: [ArmPositionSource::Wrist, ArmPositionSource::Missing],
             source_seq: vtuber_core::FrameSeq(42),
             captured_at: vtuber_core::MonoTimeNs(1),
             produced_at: vtuber_core::MonoTimeNs(1),
@@ -1782,6 +1788,7 @@ mod tests {
         let (targets, weights) =
             vtuber_core::mirror::MotionMirror::new(true).arms(frame.targets, frame.weights);
         let reflected = ArmControlFrame {
+            position_source: [ArmPositionSource::Missing, ArmPositionSource::Wrist],
             targets,
             weights,
             ..frame

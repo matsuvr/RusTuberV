@@ -6,9 +6,7 @@
 //! anatomical flexor-digitorum-profundus coupling (`DIP = 0.67 * PIP`),
 //! clamps finger spread with flexion-dependent collateral-ligament attenuation,
 //! and maps thumb opening into continuous CMC coordinates within anatomical
-//! limits. The render-clock filter uses a fixed 45 ms first-order response so
-//! intermediate hand motion stays continuous without amplifying single-frame
-//! detection glitches or overshooting joint limits.
+//! limits. Each digit interpolates at its own rate on the render clock.
 
 use std::f32::consts::FRAC_PI_4;
 use vtuber_core::arm_tracking::HandFingerPose;
@@ -39,9 +37,19 @@ const THUMB_IP_FLOOR_RAD: f32 = 0.20;
 const THUMB_IP_FULL_RAD: f32 = 1.15;
 const THUMB_IP_LIMIT_RAD: f32 = 1.22;
 
-/// Fixed first-order time constant on the render clock (45 ms).
-/// First-order interpolation cannot overshoot bounded anatomical angles.
+/// Keep small movements quiet. Rapid flexion opens only the moving digit's
+/// bandwidth so one finger cannot amplify noise on adjacent fingers.
 const FINGER_TIME_CONSTANT_SEC: f32 = 0.045;
+
+fn digit_alpha(current: &[f32], target: &[f32], dt: f32) -> f32 {
+    let change = current
+        .iter()
+        .zip(target)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max);
+    let motion = ((change - 0.15) / 0.5).clamp(0.0, 1.0);
+    time_constant_alpha(FINGER_TIME_CONSTANT_SEC / (1.0 + 1.5 * motion), dt)
+}
 
 fn soft_remap(angle: f32, floor: f32, full: f32, out_limit: f32) -> f32 {
     if !angle.is_finite() || angle <= floor {
@@ -66,9 +74,23 @@ pub(crate) fn retarget_continuous_fingers(
         .zip(&mut spread)
         .zip(positive.fingers.into_iter().zip(positive.spread))
     {
-        let [raw_mcp, raw_pip, _raw_dip] = raw_joints;
+        let [raw_mcp, raw_pip, raw_dip] = raw_joints;
         let mcp = soft_remap(raw_mcp, MCP_FLOOR_RAD, MCP_FULL_RAD, MCP_LIMIT_RAD);
         let pip = soft_remap(raw_pip, PIP_FLOOR_RAD, PIP_FULL_RAD, PIP_LIMIT_RAD);
+        // Fit both bends to the tendon constraint DIP = r * PIP. A noisy
+        // fingertip alone cannot close a straight finger. Limit its influence
+        // as the middle joint approaches extension.
+        let r = PIP_TO_DIP_RATIO;
+        let pip = if raw_pip.is_finite() && raw_dip.is_finite() {
+            // Weight the shorter distal segment half as much. Only recover
+            // flexion removed by the open-hand calibration: a foreshortened
+            // tip must not straighten an already curled finger.
+            let fit = (2.0 * raw_pip + r * raw_dip.clamp(0.0, DIP_LIMIT_RAD)) / (2.0 + r * r);
+            let flexion = ((pip - 0.18) / 0.6).clamp(0.0, 1.0);
+            pip + (fit.clamp(pip, PIP_LIMIT_RAD) - pip) * flexion
+        } else {
+            pip
+        };
         let dip = (PIP_TO_DIP_RATIO * pip).clamp(0.0, DIP_LIMIT_RAD);
         *out_joints = [mcp, pip, dip];
 
@@ -127,21 +149,39 @@ impl FingerSmootherState {
         Self(pose)
     }
 
+    #[cfg(test)]
     pub(crate) fn step(&mut self, pose: HandFingerPose, dt_sec: f32) {
-        let alpha = time_constant_alpha(FINGER_TIME_CONSTANT_SEC, dt_sec);
-        let blend = |current: &mut f32, target| *current += (target - *current) * alpha;
-        for (current, target) in self
+        self.step_during_reach(pose, dt_sec, 0.0);
+    }
+
+    pub(crate) fn step_during_reach(&mut self, pose: HandFingerPose, dt_sec: f32, speed: f32) {
+        // Motion blur corrupts individual knuckles during a fast sweep.
+        // Share one damped response across the hand, retaining the
+        // measured gesture and tendon coupling instead of freezing it.
+        let sweep = ((speed - 2.0) / 2.0).clamp(0.0, 1.0);
+        let shared = time_constant_alpha(FINGER_TIME_CONSTANT_SEC, dt_sec);
+        let response = |current: &[f32], target: &[f32]| {
+            if sweep == 1.0 {
+                return shared;
+            }
+            let local = digit_alpha(current, target, dt_sec);
+            local + (shared - local) * sweep
+        };
+        for ((current, target), (spread, goal)) in self
             .0
             .fingers
             .iter_mut()
-            .flatten()
-            .zip(pose.fingers.into_iter().flatten())
+            .zip(pose.fingers)
+            .zip(self.0.spread.iter_mut().zip(pose.spread))
         {
-            blend(current, target);
+            let alpha = response(current, &target);
+            for (angle, end) in current.iter_mut().zip(target) {
+                *angle += (end - *angle) * alpha;
+            }
+            *spread += (goal - *spread) * alpha;
         }
-        for (current, target) in self.0.spread.iter_mut().zip(pose.spread) {
-            blend(current, target);
-        }
+        let alpha = response(&self.0.thumb, &pose.thumb);
+        let blend = |current: &mut f32, target| *current += (target - *current) * alpha;
         for (current, target) in self.0.thumb.iter_mut().zip(pose.thumb) {
             blend(current, target);
         }
@@ -270,6 +310,102 @@ mod tests {
             assert!((-0.78..=0.7).contains(&right.thumb_cmc[0]));
             assert!((-0.5..=0.78).contains(&right.thumb_cmc[1]));
         }
+    }
+
+    #[test]
+    fn deep_flexion_closes_spread_on_the_render_clock() {
+        let open = HandFingerPose {
+            fingers: [[0.0; 3]; 4],
+            spread: [0.35; 4],
+            thumb: [0.0; 2],
+            thumb_spread: 0.0,
+            thumb_cmc: [0.0; 2],
+        };
+        for sign in [-1.0, 1.0] {
+            let fist = HandFingerPose {
+                fingers: [[sign * MCP_LIMIT_RAD, 0.0, 0.0]; 4],
+                spread: [0.0; 4],
+                ..open
+            };
+            let mut state = FingerSmootherState::new(open);
+            for _ in 0..12 {
+                state.step(fist, 1.0 / 60.0);
+            }
+            assert_eq!(state.output().spread, [0.0; 4]);
+            state.step(open, 0.001);
+            assert_eq!(state.output().spread, [0.0; 4]);
+        }
+    }
+
+    #[test]
+    fn distal_motion_contributes_only_to_the_flexing_digit() {
+        let raw = HandFingerPose {
+            fingers: [
+                [0.6, 0.82, 0.0],
+                [0.6, 0.82, 0.9],
+                [0.1, 0.35, 1.0],
+                [0.1, 0.35, 0.0],
+            ],
+            spread: [0.0; 4],
+            thumb: [0.0; 2],
+            thumb_spread: 0.0,
+            thumb_cmc: [0.0; 2],
+        };
+        let [index, middle, ring, little] = retarget_continuous_fingers(raw, 1.0).fingers;
+        assert!(middle[2] > index[2] + 0.05);
+        assert_eq!(middle[0], index[0]);
+        assert!((middle[2] - PIP_TO_DIP_RATIO * middle[1]).abs() < 1e-6);
+        assert_eq!(ring, [0.0; 3]);
+        assert_eq!(little, ring);
+    }
+
+    #[test]
+    fn a_fast_reach_damps_digit_spikes_and_releases_on_stop() {
+        let mut moving = FingerSmootherState::new(HandFingerPose {
+            fingers: [[0.0; 3]; 4],
+            spread: [0.0; 4],
+            thumb: [0.0; 2],
+            thumb_spread: 0.0,
+            thumb_cmc: [0.0; 2],
+        });
+        let mut still = moving;
+        let mut pose = moving.output();
+        pose.fingers[0] = [0.8, 1.0, PIP_TO_DIP_RATIO];
+        pose.thumb = [0.6, 1.0];
+        let dt = 1.0 / 60.0;
+        moving.step_during_reach(pose, dt, 4.0);
+        still.step(pose, dt);
+        let swept = moving.output();
+        assert!(swept.fingers[0][1] > 0.0 && swept.fingers[0][1] < still.output().fingers[0][1]);
+        assert_eq!(swept.fingers[0][1], swept.thumb[1]);
+        assert!((swept.fingers[0][2] - PIP_TO_DIP_RATIO * swept.fingers[0][1]).abs() < 1.0e-6);
+        let mut held = moving;
+        held.step_during_reach(pose, dt, 4.0);
+        moving.step_during_reach(pose, dt, 0.0);
+        assert!(moving.output().thumb[1] > held.output().thumb[1]);
+    }
+
+    #[test]
+    fn a_fast_curl_preserves_tendon_coupling_and_the_adjacent_fingers_damping() {
+        let open = HandFingerPose {
+            fingers: [[0.0; 3]; 4],
+            spread: [0.0; 4],
+            thumb: [0.0; 2],
+            thumb_spread: 0.0,
+            thumb_cmc: [0.0; 2],
+        };
+        let mut pose = open;
+        pose.fingers[0] = [0.8, 1.0, PIP_TO_DIP_RATIO];
+        pose.fingers[1] = [0.0, 0.05, PIP_TO_DIP_RATIO * 0.05];
+        let mut state = FingerSmootherState::new(open);
+        for _ in 0..2 {
+            state.step(pose, 1.0 / 60.0);
+        }
+        let [index, middle, ..] = state.output().fingers;
+        assert!(index[1] > 0.77 && index[1] < 1.0);
+        assert!((index[2] - PIP_TO_DIP_RATIO * index[1]).abs() < 1e-6);
+        let quiet = time_constant_alpha(FINGER_TIME_CONSTANT_SEC, 1.0 / 30.0);
+        assert!((middle[1] - quiet * 0.05).abs() < 1e-6);
     }
 
     #[test]

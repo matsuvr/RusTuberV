@@ -38,7 +38,7 @@ impl ArmSide {
 
 /// Elbow flexion range in the selected Holzbaur upper-extremity model
 /// (2005, p. 831): full extension to 130 degrees, without hyperextension.
-pub(crate) const ELBOW_FLEXION_LIMIT_RAD: f32 = 130.0_f32.to_radians();
+pub(crate) use vtuber_core::arm_tracking::ELBOW_FLEXION_LIMIT_RAD;
 /// Radioulnar coordinate range from Holzbaur et al. (2005), p. 831.
 pub(crate) const FOREARM_ROLL_LIMIT_RAD: f32 = 90.0_f32.to_radians();
 

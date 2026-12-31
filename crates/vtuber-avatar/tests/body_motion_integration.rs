@@ -236,6 +236,7 @@ fn tracked_arms_preserve_head_follow_through_the_torso() {
         app.insert_resource(TrackedArmControl {
             generation: Some(generation),
             frame: Some(ArmControlFrame {
+                position_source: Default::default(),
                 thorax,
                 source_seq: vtuber_core::FrameSeq(1),
                 captured_at: vtuber_core::MonoTimeNs(0),
@@ -283,6 +284,7 @@ fn arm_landmarks_cannot_override_face_driven_chest_or_head() {
             generation: Some(generation),
             view_to_model: Quat::IDENTITY,
             frame: Some(ArmControlFrame {
+                position_source: Default::default(),
                 thorax: Some(ThoraxTarget {
                     rotation: Quat::from_rotation_y(angle).to_array(),
                     shoulder_offsets: [[0.0; 3]; 2],

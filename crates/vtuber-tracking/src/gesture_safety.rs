@@ -177,6 +177,7 @@ mod tests {
             [-0.9, -1.0, -0.6],
         ];
         let input = ArmControlFrame {
+            position_source: [vtuber_core::arm_tracking::ArmPositionSource::Wrist; 2],
             thorax: None,
             source_seq: FrameSeq(7),
             captured_at: MonoTimeNs(11),
