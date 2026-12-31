@@ -300,7 +300,7 @@ fn palm_rotation_error(current: PalmBasis, wanted: PalmBasis) -> Option<Vec3> {
     Some(rotation.to_scaled_axis())
 }
 
-fn palm_length(chain: &ArmChainBinding) -> Option<f32> {
+pub(crate) fn palm_length(chain: &ArmChainBinding) -> Option<f32> {
     let wrist = chain.rest.wrist.position;
     let index = chain.finger_rest.index.proximal?.rest.position - wrist;
     let little = chain.finger_rest.little.proximal?.rest.position - wrist;

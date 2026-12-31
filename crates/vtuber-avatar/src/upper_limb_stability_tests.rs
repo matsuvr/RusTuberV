@@ -8,6 +8,143 @@ use vtuber_core::arm_tracking::{
 use vtuber_tracking::arm_tracking::{ArmTrackingProfile, ArmTrackingState, step_arm_tracking};
 
 #[test]
+fn free_reach_preserves_small_steps_and_brakes_large_unsupported_swings() {
+    let chain = crate::upper_limb::tests::chain(crate::arm::ArmSide::Left);
+    let pose = |bend| crate::upper_limb::tests::state(0.6, 0.8, -0.2, bend);
+    let start = pose(0.7);
+    let motion = ArmMotion {
+        sample: Some(start),
+        ..Default::default()
+    };
+    let small = motion.free_reach(&chain, pose(0.71));
+    assert!((small.angles[3] - 0.71).abs() < 0.0001);
+    let fast = motion.free_reach(&chain, pose(1.05));
+    assert!(fast.valid() && fast.angles[3] > 0.71 && fast.angles[3] < 1.05);
+    let project = ArmJoints::wrist_projection(&chain);
+    let travel = project(fast).unwrap().distance(project(start).unwrap());
+    assert!(travel < 0.081 * chain.rest.total_arm_length);
+}
+
+#[test]
+fn an_elbow_that_already_carried_the_wrist_does_not_add_a_second_sweep() {
+    let chain = crate::upper_limb::tests::chain(crate::arm::ArmSide::Left);
+    let start = crate::upper_limb::tests::state(0.6, 0.8, -0.2, 0.7);
+    let end = crate::upper_limb::tests::state(0.6, 0.8, -0.2, 0.9);
+    let project = ArmJoints::wrist_projection(&chain);
+    let mut goal = ArmGoal::resting(&chain, Default::default()).unwrap();
+    goal.shoulder = Some(chain.rest.upper_arm.position);
+    let at = chain.rest.upper_arm.position + project(start).unwrap();
+    let step = project(end).unwrap() - project(start).unwrap();
+    let motion = ArmMotion {
+        sample: Some(start),
+        misses: 1,
+        ..Default::default()
+    };
+    goal.wrist = at;
+    motion.correct_from_elbow(&mut goal, &chain, end);
+    let traveled = (goal.wrist - at).dot(step) / step.length_squared();
+    assert!(traveled > 0.0 && traveled <= 1.0);
+    let ahead = at + 1.5 * step;
+    goal.wrist = ahead;
+    motion.correct_from_elbow(&mut goal, &chain, end);
+    assert_eq!(goal.wrist, ahead);
+}
+
+#[test]
+fn one_lost_wrist_keeps_moving_without_being_pulled_by_the_held_target() {
+    use vtuber_core::arm_tracking::{
+        ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmTrackingTarget, ArmTrackingTargets,
+    };
+    let (mut app, root, left, right) = rig();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_secs_f32(RENDER_INTERVAL_SECONDS),
+    ));
+    let generation = app.world().get::<AvatarBinding>(root).unwrap().generation;
+    app.world_mut().resource_mut::<ArmSourceSelection>().mode = ArmPoseSourceKind::TrackedPose;
+    let target = |angle| {
+        let pose = crate::upper_limb::tests::state(0.6, 0.8, -0.2, angle)
+            .forward(&left)
+            .unwrap();
+        let relative =
+            |p: Vec3| ((p - left.rest.upper_arm.position) / left.rest.total_arm_length).to_array();
+        ArmTrackingTarget {
+            wrist: relative(pose.wrist),
+            elbow_pole: relative(pose.elbow),
+            palm_normal: None,
+            palm_forward: None,
+            fingers: None,
+        }
+    };
+    let mut wrists = Vec::new();
+    for seq in 1..=48 {
+        let visible = !(41..=45).contains(&seq);
+        let bend = if seq >= 46 {
+            0.88 // The hand reversed while hidden.
+        } else if visible {
+            0.7 + 0.07 * (seq.min(40_u64).saturating_sub(32)) as f32
+        } else {
+            0.1 // A held target contradicting the visible sweep.
+        };
+        let t = vtuber_core::MonoTimeNs(seq * 33_333_333);
+        *app.world_mut().resource_mut::<TrackedArmControl>() = TrackedArmControl {
+            generation: Some(generation),
+            view_to_model: Quat::IDENTITY,
+            frame: Some(ArmControlFrame {
+                source_seq: vtuber_core::FrameSeq(seq),
+                captured_at: t,
+                produced_at: t,
+                thorax: None,
+                position_source: [
+                    if visible {
+                        ArmPositionSource::Wrist
+                    } else {
+                        ArmPositionSource::Missing
+                    },
+                    ArmPositionSource::Missing,
+                ],
+                targets: ArmTrackingTargets {
+                    left: Some(target(bend)),
+                    right: None,
+                },
+                weights: ArmBlendWeights {
+                    left: ArmBlendWeight {
+                        wrist: 1.0,
+                        pole: 1.0,
+                        ..Default::default()
+                    },
+                    right: Default::default(),
+                },
+            }),
+        };
+        update_after_worker(&mut app);
+        update_after_worker(&mut app);
+        if seq >= 39 {
+            let state = app.world().resource::<UpperLimbState>();
+            assert_eq!(state.motion[1].coast.is_some(), !visible);
+            assert!(state.path.current[1].unwrap().valid());
+            let position = |entity| {
+                app.world()
+                    .get::<GlobalTransform>(entity)
+                    .unwrap()
+                    .translation()
+            };
+            let wrist = position(right.hand);
+            assert!(
+                (wrist.distance(position(right.lower_arm)) - right.rest.forearm_length).abs()
+                    < 2e-6
+            );
+            wrists.push(wrist);
+        }
+    }
+    let velocity = wrists[1] - wrists[0];
+    assert!(velocity.length() > 1e-4);
+    assert!(velocity.dot(wrists[2] - wrists[1]) > 0.0);
+    assert!(wrists[5].distance(wrists[6]) < 1e-5);
+    assert!(velocity.dot(wrists[7] - wrists[6]) < 0.0);
+    assert!(wrists[6].distance(wrists[9]) > 1e-4);
+}
+
+#[test]
 fn stationary_camera_noise_at_30_hz() {
     stationary_camera_noise(30, false);
 }
@@ -57,7 +194,8 @@ fn mixed_landmark_noise_does_not_gain_energy_in_the_final_bones() {
             })
             .collect();
         for fps in [30, 60, 120] {
-            let (raw, rendered) = arm_noise_response(fps, true, &noise);
+            let (raw, [elbow, wrist]) = arm_noise_response(fps, true, &noise);
+            let rendered = elbow + wrist;
             assert!(
                 rendered <= raw,
                 "{fps} Hz, phase={phase_offset}: final Cartesian energy gain={}",
@@ -71,13 +209,32 @@ fn mixed_landmark_noise_does_not_gain_energy_in_the_final_bones() {
     }
 }
 
+#[test]
+fn wrist_only_noise_is_attenuated_before_it_reaches_the_elbow() {
+    let noise: Vec<_> = (0..150)
+        .map(|tick| {
+            let t = std::f32::consts::TAU * tick as f32 / 30.0;
+            let wrist = [3.0, 7.0, 12.0].map(|hz| 0.012 * (hz * t).sin());
+            [[0.0; 3], wrist]
+        })
+        .collect();
+    for fps in [30, 60, 120] {
+        let (raw, [elbow, wrist]) = arm_noise_response(fps, true, &noise);
+        assert!(wrist > 0.0 && wrist + elbow < raw);
+        assert!(
+            elbow < 0.25 * wrist,
+            "{fps} Hz: elbow={elbow}, wrist={wrist}"
+        );
+    }
+}
+
 fn stationary_camera_noise(fps: u32, with_body: bool) {
     let noise: Vec<[[f32; 3]; 2]> =
         serde_json::from_str(include_str!("../tests/fixtures/stationary_arm_noise.json")).unwrap();
     arm_noise_response(fps, with_body, &noise);
 }
 
-fn arm_noise_response(fps: u32, with_body: bool, noise: &[[[f32; 3]; 2]]) -> (f64, f64) {
+fn arm_noise_response(fps: u32, with_body: bool, noise: &[[[f32; 3]; 2]]) -> (f64, [f64; 2]) {
     let (mut app, root, left, right) = rig();
     if with_body {
         use crate::collision::{CapsuleCollider, CollisionGeometry, Region};
@@ -171,7 +328,7 @@ fn arm_noise_response(fps: u32, with_body: bool, noise: &[[[f32; 3]; 2]]) -> (f6
     let mut elbow_positions = Vec::new();
     let mut settled_endpoints = None;
     let mut input_energy = 0.0_f64;
-    let mut output_energy = 0.0_f64;
+    let mut output_energy = [0.0_f64; 2];
     for tick in 0..fps * 8 {
         let sample = (tick / (fps / 30)).saturating_sub(90) as usize;
         let mut observed = arm;
@@ -247,11 +404,12 @@ fn arm_noise_response(fps: u32, with_body: bool, noise: &[[[f32; 3]; 2]]) -> (f6
         );
         let p = |e| app.world().get::<GlobalTransform>(e).unwrap().translation();
         let elbow = p(displayed.lower_arm);
-        for (current, baseline) in [elbow, p(displayed.hand)]
+        for ((current, baseline), energy) in [elbow, p(displayed.hand)]
             .into_iter()
             .zip(settled_endpoints.unwrap())
+            .zip(&mut output_energy)
         {
-            output_energy += f64::from(current.distance_squared(baseline));
+            *energy += f64::from(current.distance_squared(baseline));
         }
         if let Some(offset) = noise.get(sample) {
             input_energy += offset
@@ -272,7 +430,7 @@ fn arm_noise_response(fps: u32, with_body: bool, noise: &[[[f32; 3]; 2]]) -> (f6
             let state = app.world().resource::<UpperLimbState>();
             let mut motions = state.path.body.as_ref().unwrap().motions().unwrap();
             for (chain, joints) in [left, right].iter().zip(state.path.current) {
-                motions.extend(joints.unwrap().forward(chain).unwrap().motion);
+                motions.extend(joints.unwrap().forward(chain).unwrap().motion.into_iter().flatten());
             }
             let geometry = app
                 .world()

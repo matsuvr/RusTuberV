@@ -4,7 +4,6 @@ use crate::arm::{ArmChainBinding, ArmIkInput, ArmIkTarget, RestSpaceBonePose};
 use crate::arm_pose::{ResolvedArmPose, ResolvedBoneDelta};
 use crate::collision::BoneMotion;
 use bevy::prelude::*;
-use std::collections::HashMap;
 use vtuber_core::arm_tracking::HandFingerPose;
 
 /// Plane, elevation, axial rotation, elbow, radioulnar rotation, wrist
@@ -13,8 +12,6 @@ use vtuber_core::arm_tracking::HandFingerPose;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ArmJoints {
     pub angles: [f32; 9],
-    pub fingers: Option<HandFingerPose>,
-    pub finger_weight: f32,
     pub rest_curl: f32,
 }
 
@@ -30,7 +27,10 @@ pub(crate) const BOUNDS: [(f32, f32); 9] = [
         -crate::arm::FOREARM_ROLL_LIMIT_RAD,
         crate::arm::FOREARM_ROLL_LIMIT_RAD,
     ),
-    (-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4),
+    (
+        -vtuber_core::arm_tracking::WRIST_BEND_LIMIT_RAD,
+        vtuber_core::arm_tracking::WRIST_BEND_LIMIT_RAD,
+    ),
     (
         -10.0 * std::f32::consts::PI / 180.0,
         25.0 * std::f32::consts::PI / 180.0,
@@ -58,20 +58,135 @@ pub(crate) struct ArmCandidate {
     pub elbow: Vec3,
     pub wrist: Vec3,
     pub palm: Option<PalmBasis>,
-    pub motion: HashMap<Entity, BoneMotion>,
+    pub motion: [Option<(Entity, BoneMotion)>; 4],
+}
+
+impl ArmCandidate {
+    pub fn motion_for(&self, bone: Entity) -> Option<BoneMotion> {
+        self.motion.iter().flatten().find_map(|&(id, motion)| {
+            (id == bone).then_some(motion)
+        })
+    }
 }
 
 impl ArmJoints {
+    pub(super) const REACH_SCALE: f32 = 2.0 / 3.0;
+
+    /// Give a resolved reach up to 0.5 radians per camera interval in
+    /// elevation and flexion. A stationary or unobserved arm keeps 0.375.
+    pub(super) fn reach_scale(priority: f32) -> f32 {
+        Self::REACH_SCALE * (1.0 - 0.25 * priority)
+    }
+
+    // The plane parameter enters a conjugated swing twice with opposite
+    // signs. Its angular speed at elevation e is 2 sin(e/2) per radian.
+    // Keep the original trust bound above 60 degrees and include the
+    // coupled AC rotation even with the arm pointing straight down.
+    pub(super) fn plane_scale(self) -> f32 {
+        let [_, elevation, ..] = self.angles;
+        let [_, _, x, y, z] = crate::girdle::rhythm(1.0, 0.0);
+        (2.0 * (0.5 * elevation).sin()).clamp(x.abs() + y.abs() + z.abs(), 1.0)
+    }
+
+    // A single angular budget per joint. For the Y-Z-Y shoulder the
+    // squared speed is affine in cos(elevation), so its maximum on a
+    // linear segment occurs at one of the two endpoint elevations.
+    fn shoulder_travel(self, next: Self, priority: f32) -> f32 {
+        let [p, e, a, ..] = self.angles;
+        let [p1, e1, a1, ..] = next.angles;
+        let dp = p1 - p;
+        let rise = (e1 - e) * (Self::reach_scale(priority) / Self::REACH_SCALE);
+        let swing = |elevation: f32| {
+            let (sin, cos) = elevation.sin_cos();
+            Vec3::new(rise, dp * sin, a1 - a + dp * (1.0 - cos)).length()
+        };
+        // Neither the plane change nor the twist gains speed from a lift.
+        (Self::REACH_SCALE * swing(e).max(swing(e1)))
+            .max(dp.abs() * self.plane_scale().max(next.plane_scale()))
+            .max((a1 - a).abs())
+    }
+
+    /// Lower bound on travel time if a full-speed reach is confirmed.
+    pub(super) fn travel_to(self, next: Self) -> f32 {
+        self.reach_travel(next, 1.0)
+    }
+
+    pub(super) fn reach_travel(self, next: Self, priority: f32) -> f32 {
+        let [_, _, _, f, r, x, z, sc, lift] = self.angles;
+        let [_, _, _, f1, r1, x1, z1, sc1, lift1] = next.angles;
+        self.shoulder_travel(next, priority)
+            .max((Self::reach_scale(priority) * (f1 - f)).hypot(r1 - r))
+            .max((x1 - x).hypot(z1 - z))
+            .max((sc1 - sc).hypot(lift1 - lift))
+    }
+
+    /// Only shoulder swing, axial rotation and elbow flexion move the reach.
+    /// Keep the last palm and clavicle angles until they can be measured.
+    pub(super) fn extrapolate(self, previous: Self, intervals: f32) -> Self {
+        let mut next = self;
+        for (q, prior) in next.angles.iter_mut().zip(previous.angles).take(4) {
+            *q += (*q - prior) * intervals;
+        }
+        next.bound();
+        next.limit_step(self, crate::upper_limb_solver::MAX_STEP_RADIANS);
+        next
+    }
+
+    /// Spend the elbow's angular budget on flexion first. Forearm roll and
+    /// wrist articulation can use the remaining speed without slowing a reach.
+    pub(super) fn limit_step(&mut self, from: Self, budget: f32) {
+        self.limit_reach(from, budget, 0.0);
+    }
+
+    pub(super) fn limit_reach(&mut self, from: Self, budget: f32, priority: f32) {
+        // Shortening a shoulder swing cannot increase its peak speed:
+        // its interval of elevations is a subset of the original interval.
+        let swing = from.shoulder_travel(*self, priority);
+        if swing > budget {
+            for (to, start) in self.angles.iter_mut().zip(from.angles).take(3) {
+                *to = start + (budget / swing) * (*to - start);
+            }
+        }
+        let [_, _, _, bend, roll, x, z, sc, lift] = &mut self.angles;
+        let [_, _, _, f0, r0, x0, z0, sc0, lift0] = from.angles;
+        let scale = Self::reach_scale(priority);
+        let limit = budget / scale;
+        *bend = (*bend).clamp(f0 - limit, f0 + limit);
+        let flex = scale * (*bend - f0);
+        let remaining = (budget * budget - flex * flex).max(0.0).sqrt();
+        *roll = r0 + (*roll - r0).clamp(-remaining, remaining);
+        for (u, v, u0, v0) in [(x, z, x0, z0), (sc, lift, sc0, lift0)] {
+            let length = (*u - u0).hypot(*v - v0);
+            if length > budget {
+                *u = u0 + (budget / length) * (*u - u0);
+                *v = v0 + (budget / length) * (*v - v0);
+            }
+        }
+    }
+
     pub fn valid(&self) -> bool {
-        self.angles
-            .iter()
-            .zip(BOUNDS)
-            .all(|(v, (min, max))| v.is_finite() && *v >= min && *v <= max)
+        let [_, _, _, _, _, x, z, ..] = self.angles;
+        x.hypot(z) <= vtuber_core::arm_tracking::WRIST_BEND_LIMIT_RAD
+            && self
+                .angles
+                .iter()
+                .zip(BOUNDS)
+                .all(|(v, (min, max))| v.is_finite() && *v >= min && *v <= max)
     }
 
     pub fn bound(&mut self) {
         for (angle, (min, max)) in self.angles.iter_mut().zip(BOUNDS) {
             *angle = angle.clamp(min, max);
+        }
+        // Flexion and deviation share one bend allowance. The disk is
+        // convex, so a straight joint segment stays inside for its full span.
+        let [_, _, _, _, _, x, z, ..] = &mut self.angles;
+        let bend = x.hypot(*z);
+        let limit = vtuber_core::arm_tracking::WRIST_BEND_LIMIT_RAD;
+        if bend > limit {
+            let scale = (limit - 2.0 * f32::EPSILON) / bend;
+            *x *= scale;
+            *z *= scale;
         }
     }
 
@@ -103,8 +218,6 @@ impl ArmJoints {
                 sc[0],
                 sc[1],
             ],
-            fingers: None,
-            finger_weight: 0.0,
             rest_curl: 0.0,
         };
         state.bound();
@@ -141,25 +254,17 @@ impl ArmJoints {
         self,
         chain: &ArmChainBinding,
         mut pose: ResolvedArmPose,
+        fingers: Option<(HandFingerPose, f32)>,
     ) -> ResolvedArmPose {
-        pose.fingers = self
-            .fingers
-            .and_then(|f| {
-                crate::tracked_arm::observed_finger_deltas(
-                    chain,
-                    f,
-                    self.finger_weight,
-                    self.rest_curl,
-                )
+        pose.fingers = fingers
+            .and_then(|(f, weight)| {
+                crate::tracked_arm::observed_finger_deltas(chain, f, weight, self.rest_curl)
             })
             .unwrap_or_else(|| crate::arm_pose::resolve_finger_pose(chain, self.rest_curl));
         pose
     }
 
-    /// Arm and rigid-palm FK used by search and continuous collision checks.
-    pub fn forward(self, chain: &ArmChainBinding) -> Option<ArmCandidate> {
-        let (upper, girdle) = self.shoulder_frame(chain)?;
-        let [_, _, _, flexion, roll, wrist_f, wrist_d, _, _] = self.angles;
+    fn skeleton(chain: &ArmChainBinding) -> crate::skeleton::TwoBoneRest {
         let input = ArmIkInput::from_chain(
             chain,
             ArmIkTarget {
@@ -167,7 +272,31 @@ impl ArmJoints {
                 elbow_pole: chain.rest.elbow.position,
             },
         );
-        let pose = crate::skeleton::from_joints(input.skeleton_rest(), upper, flexion, roll)?;
+        input.skeleton_rest()
+    }
+
+    /// The horizon only needs shoulder-relative wrist positions. Share
+    /// the rest geometry and skip the rigid palm and skin transforms.
+    pub(super) fn wrist_projection(chain: &ArmChainBinding) -> impl Fn(Self) -> Option<Vec3> + '_ {
+        let rest = Self::skeleton(chain);
+        move |arm: Self| {
+            let (upper, girdle) = arm.shoulder_frame(chain)?;
+            let (margins, _) =
+                crate::joint_limits::shoulder_margins(chain, girdle.rotation, upper)?;
+            if margins.iter().any(|m| *m < 0.0) {
+                return None;
+            }
+            let [_, _, _, flexion, roll, ..] = arm.angles;
+            let pose = crate::skeleton::from_joints(rest, upper, flexion, roll)?;
+            Some(pose.end - rest.start)
+        }
+    }
+
+    /// Arm and rigid-palm FK used by search and continuous collision checks.
+    pub fn forward(self, chain: &ArmChainBinding) -> Option<ArmCandidate> {
+        let (upper, girdle) = self.shoulder_frame(chain)?;
+        let [_, _, _, flexion, roll, wrist_f, wrist_d, _, _] = self.angles;
+        let pose = crate::skeleton::from_joints(Self::skeleton(chain), upper, flexion, roll)?;
         let displacement = girdle.centre - chain.rest.upper_arm.position;
         let elbow = pose.middle + displacement;
         let wrist = pose.end + displacement;
@@ -217,27 +346,28 @@ impl ArmJoints {
             }),
             fingers: Default::default(),
         };
-        let mut motion = HashMap::new();
-        let mut add = |entity, rest: RestSpaceBonePose, position, rotation: Quat| {
-            motion.insert(
+        let bone = |entity, rest: RestSpaceBonePose, position, rotation: Quat| {
+            (
                 entity,
                 BoneMotion {
                     rotation,
                     translation: position - rotation * rest.position,
                 },
-            );
+            )
         };
-        if let Some((bone, rest)) = chain.shoulder.zip(chain.rest.shoulder) {
-            add(bone, rest, rest.position, girdle.rotation);
-        }
-        add(
-            chain.upper_arm,
-            chain.rest.upper_arm,
-            girdle.centre,
-            upper * chain.rest.upper_arm.global_rotation.inverse(),
-        );
-        add(chain.lower_arm, chain.rest.elbow, elbow, lower_model);
-        add(chain.hand, chain.rest.wrist, wrist, hand_model);
+        let motion = [
+            chain.shoulder.zip(chain.rest.shoulder).map(|(id, rest)| {
+                bone(id, rest, rest.position, girdle.rotation)
+            }),
+            Some(bone(
+                chain.upper_arm,
+                chain.rest.upper_arm,
+                girdle.centre,
+                upper * chain.rest.upper_arm.global_rotation.inverse(),
+            )),
+            Some(bone(chain.lower_arm, chain.rest.elbow, elbow, lower_model)),
+            Some(bone(chain.hand, chain.rest.wrist, wrist, hand_model)),
+        ];
         let (joint_margins, _) =
             crate::joint_limits::shoulder_margins(chain, girdle.rotation, upper)?;
         Some(ArmCandidate {
@@ -268,7 +398,7 @@ pub(crate) mod tests {
     use crate::arm::*;
 
     #[test]
-    fn search_ignores_digits_but_display_resolves_the_interpolated_fingers() {
+    fn current_fingers_reach_display_at_every_point_of_the_admitted_arm_path() {
         for side in [ArmSide::Left, ArmSide::Right] {
             let mut chain = chain(side);
             let proximal = chain.finger_rest.index.proximal.unwrap();
@@ -283,14 +413,13 @@ pub(crate) mod tests {
             let start = state(0.8, 0.7, -0.3, 1.0);
             let mut end = start;
             end.rest_curl = 0.4;
-            end.finger_weight = 0.8;
-            end.fingers = Some(HandFingerPose {
+            let fingers = HandFingerPose {
                 fingers: [[0.3, 0.5, 0.2]; 4],
                 spread: [0.0; 4],
                 thumb: [0.2; 2],
                 thumb_spread: 0.0,
                 thumb_cmc: [0.0; 2],
-            });
+            };
             let baseline = start.forward(&chain).unwrap();
             for amount in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let joints = crate::upper_limb_path::interpolate(
@@ -302,31 +431,23 @@ pub(crate) mod tests {
                 let search = joints.forward(&chain).unwrap();
                 assert_eq!(search.motion, baseline.motion);
                 assert_eq!(search.resolved.fingers, Default::default());
-                assert!(!search.motion.contains_key(&proximal.entity));
-                assert!(!search.motion.contains_key(&intermediate.entity));
-                let displayed = joints.display_pose(&chain, search.resolved);
-                let expected = joints
-                    .fingers
-                    .and_then(|f| {
-                        crate::tracked_arm::observed_finger_deltas(
-                            &chain,
-                            f,
-                            joints.finger_weight,
-                            joints.rest_curl,
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        crate::arm_pose::resolve_finger_pose(&chain, joints.rest_curl)
-                    });
+                assert!(search.motion_for(proximal.entity).is_none());
+                assert!(search.motion_for(intermediate.entity).is_none());
+                let displayed = joints.display_pose(&chain, search.resolved, Some((fingers, 0.8)));
+                let expected = crate::tracked_arm::observed_finger_deltas(
+                    &chain,
+                    fingers,
+                    0.8,
+                    joints.rest_curl,
+                )
+                .unwrap();
                 assert_eq!(displayed.fingers, expected);
                 assert!(displayed.fingers.index.proximal.is_some());
                 assert_eq!(displayed.upper_arm_delta, baseline.resolved.upper_arm_delta);
-                if amount > 0.0 {
-                    assert_ne!(
-                        displayed.fingers,
-                        start.display_pose(&chain, baseline.resolved).fingers
-                    );
-                }
+                assert_ne!(
+                    displayed.fingers,
+                    joints.display_pose(&chain, search.resolved, None).fingers
+                );
             }
         }
     }
@@ -401,12 +522,63 @@ pub(crate) mod tests {
         let [sp, se, ..] = crate::girdle::rhythm(p, e);
         let mut state = ArmJoints {
             angles: [p, e, a, f, 0.0, 0.0, 0.0, sp, se],
-            fingers: None,
-            finger_weight: 0.0,
             rest_curl: 0.0,
         };
         state.bound();
         state
+    }
+
+    #[test]
+    fn a_fast_palm_turn_cannot_slow_the_elbow_step() {
+        let start = state(0.8, 1.1, -0.2, 0.7);
+        let reach = state(0.8, 1.1, -0.2, 1.0);
+        let budget = crate::upper_limb_solver::MAX_STEP_RADIANS;
+        for sign in [-1.0, 1.0] {
+            let mut combined = reach;
+            combined.angles[4] = sign * budget;
+            combined.angles[5] = sign * budget;
+            combined.angles[6] = 0.15;
+            assert!(start.travel_to(combined) > budget);
+            combined.limit_step(start, budget);
+            assert!(combined.valid());
+            assert!(start.travel_to(combined) <= budget + 1.0e-6);
+            assert_eq!(combined.angles[..4], reach.angles[..4]);
+            assert!(combined.angles[4] * sign > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_confirmed_reach_only_accelerates_lift_and_bend() {
+        let start = state(0.4, 0.6, -0.2, 0.7);
+        let budget = crate::upper_limb_solver::MAX_STEP_RADIANS;
+        let end = state(0.4, 1.2, -0.2, 1.3);
+        let mut quiet = end;
+        quiet.limit_step(start, budget);
+        let mut fast = end;
+        fast.limit_reach(start, budget, 1.0);
+        for i in [1, 3] {
+            assert!((quiet.angles[i] - start.angles[i] - 0.375).abs() < 1e-6);
+            assert!((fast.angles[i] - start.angles[i] - 0.5).abs() < 1e-6);
+        }
+        for i in [0, 2, 4, 5, 6, 7, 8] {
+            let mut turn = start;
+            turn.angles[i] += 0.5;
+            assert_eq!(start.reach_travel(turn, 0.0), start.reach_travel(turn, 1.0));
+        }
+    }
+
+    #[test]
+    fn a_plane_change_at_arm_down_keeps_the_elbow_and_wrist_budgets() {
+        let start = state(0.0, 0.02, -0.15, 0.5);
+        let mut end = state(1.1, 0.38, 0.08, 0.84);
+        end.angles[5] = 0.2;
+        let budget = crate::upper_limb_solver::MAX_STEP_RADIANS;
+        assert!(start.travel_to(end) > budget);
+        end.limit_step(start, budget);
+        assert!(end.valid() && start.travel_to(end) <= budget + 1.0e-6);
+        assert!(end.angles[0] > 0.3);
+        assert_eq!(end.angles[3], 0.84);
+        assert_eq!(end.angles[5], 0.2);
     }
 
     #[test]
@@ -460,8 +632,8 @@ pub(crate) mod tests {
                 } = b.palm.unwrap();
                 assert!(an.distance(bn) < 2.0e-6);
                 assert!(af.distance(bf) < 2.0e-6);
-                for (bone, motion) in a.motion {
-                    let other = b.motion[&bone];
+                for (bone, motion) in a.motion.into_iter().flatten() {
+                    let other = b.motion_for(bone).unwrap();
                     assert!(motion.translation.distance(other.translation) < 2.0e-6);
                     assert!(motion.rotation.dot(other.rotation).abs() > 1.0 - 2.0 * f32::EPSILON);
                 }

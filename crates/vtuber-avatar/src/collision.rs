@@ -32,6 +32,14 @@ pub(crate) struct CapsuleCollider {
     pub radius: f32,
 }
 
+impl CapsuleCollider {
+    fn segment(&self, motion: BoneMotion) -> Segment {
+        let [a, b] = self.endpoints
+            .map(|p| Vector::from_array(motion.point(p).to_array().map(f64::from)));
+        Segment::new(a, b)
+    }
+}
+
 #[derive(Component, Clone, Debug, Default)]
 pub(crate) struct CollisionGeometry {
     pub capsules: Vec<CapsuleCollider>,
@@ -369,22 +377,30 @@ impl CollisionGeometry {
         self.bones.iter().copied()
     }
 
-    pub fn differential_pairs(
+    /// Evaluate the two finite-difference samples only at active contacts.
+    /// No posed skeleton, moved-bone set or temporary pair mask is needed.
+    pub fn differential_margins(
         &self,
         active: &[bool],
-        moved: &std::collections::HashSet<Entity>,
-    ) -> Vec<bool> {
-        self.pairs
-            .iter()
-            .zip(active)
-            .map(|(pair, active)| {
-                *active
-                    && pair
-                        .iter()
-                        .filter_map(|i| self.capsules.get(*i))
-                        .any(|c| moved.contains(&c.bone))
-            })
-            .collect()
+        motions: impl Fn(Entity) -> Option<[BoneMotion; 2]>,
+        column: &mut [f64],
+        derivative: impl Fn(f32, f32) -> f64,
+    ) -> Result<(), CollisionError> {
+        for ((&pair, &enabled), value) in self.pairs.iter().zip(active).zip(column) {
+            if !enabled {
+                continue;
+            }
+            let (a, b) = self.pair(pair)?;
+            let [a0, a1] = motions(a.bone).ok_or(CollisionError::MissingBone)?;
+            let [b0, b1] = motions(b.bone).ok_or(CollisionError::MissingBone)?;
+            if a0 != a1 || b0 != b1 {
+                let gap = |x, y| {
+                    segment_distance(&a.segment(x), &b.segment(y)) as f32 - a.radius - b.radius
+                };
+                *value = derivative(gap(a0, b0), gap(a1, b1));
+            }
+        }
+        Ok(())
     }
 
     fn posed(
@@ -393,13 +409,7 @@ impl CollisionGeometry {
     ) -> Result<Vec<Segment>, CollisionError> {
         self.capsules
             .iter()
-            .map(|c| {
-                let motion = motion(c.bone).ok_or(CollisionError::MissingBone)?;
-                let [a, b] = c
-                    .endpoints
-                    .map(|p| Vector::from_array(motion.point(p).to_array().map(f64::from)));
-                Ok(Segment::new(a, b))
-            })
+            .map(|c| motion(c.bone).map(|m| c.segment(m)).ok_or(CollisionError::MissingBone))
             .collect()
     }
 
@@ -413,23 +423,16 @@ impl CollisionGeometry {
             .ok_or(CollisionError::InvalidGeometry)
     }
 
-    /// Signed capsule separation. The frozen mask only skips inactive finite
-    /// difference rows; every new nonlinear candidate checks all pairs.
+    /// Every new nonlinear candidate checks all pairs.
     pub fn solver_margins(
         &self,
         motion: impl Fn(Entity) -> Option<BoneMotion>,
         margin: f32,
-        frozen: Option<&[bool]>,
     ) -> Result<(Vec<f32>, Vec<bool>), CollisionError> {
         let segments = self.posed(&motion)?;
         let mut margins = Vec::with_capacity(self.pairs.len());
         let mut active = Vec::with_capacity(self.pairs.len());
-        for (index, &[a, b]) in self.pairs.iter().enumerate() {
-            if frozen.and_then(|mask| mask.get(index)) == Some(&false) {
-                margins.push(f32::INFINITY);
-                active.push(false);
-                continue;
-            }
+        for &[a, b] in &self.pairs {
             let (ca, cb) = self.pair([a, b])?;
             let (sa, sb) = segments
                 .get(a)
@@ -437,7 +440,7 @@ impl CollisionGeometry {
                 .ok_or(CollisionError::InvalidGeometry)?;
             let distance = segment_distance(sa, sb) as f32 - ca.radius - cb.radius;
             margins.push(distance);
-            active.push(frozen.is_some() || distance <= margin);
+            active.push(distance <= margin);
         }
         Ok((margins, active))
     }
@@ -447,7 +450,7 @@ impl CollisionGeometry {
         motion: &impl Fn(Entity) -> Option<BoneMotion>,
         clearance: f32,
     ) -> Result<bool, CollisionError> {
-        let (margins, _) = self.solver_margins(motion, 0.0, None)?;
+        let (margins, _) = self.solver_margins(motion, 0.0)?;
         Ok(margins.into_iter().all(|d| d >= clearance))
     }
 
@@ -618,7 +621,7 @@ mod tests {
             &[],
         );
         assert!(!g.pose_is_clear(&identity, 0.0).unwrap());
-        assert!((g.solver_margins(identity, 0.0, None).unwrap().0[0] + 0.05).abs() < 1e-6);
+        assert!((g.solver_margins(identity, 0.0).unwrap().0[0] + 0.05).abs() < 1e-6);
     }
 
     #[test]
@@ -746,7 +749,7 @@ mod tests {
                 assert!((corrected.distance(wrist) - elbow.distance(wrist)).abs() < 1e-6 * scale);
                 let mut corrected_g = g.clone();
                 corrected_g.capsules[1].endpoints = [corrected, wrist];
-                let separation = corrected_g.solver_margins(identity, 0.0, None).unwrap().0[0];
+                let separation = corrected_g.solver_margins(identity, 0.0).unwrap().0[0];
                 assert!(
                     separation >= -1e-7 * scale && separation < 0.0001 * scale,
                     "{separation}"

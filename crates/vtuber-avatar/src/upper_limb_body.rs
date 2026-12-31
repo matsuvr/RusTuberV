@@ -26,7 +26,7 @@ pub(crate) struct BodyRig {
 #[derive(Clone)]
 pub(crate) struct BodyPose {
     pub rig: Arc<BodyRig>,
-    locals: Vec<Transform>,
+    locals: Arc<[Transform]>,
 }
 
 #[derive(Clone)]
@@ -86,7 +86,7 @@ impl BodyRig {
             .nodes
             .iter()
             .map(|n| read(n.entity).ok_or(CollisionError::MissingBone))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Arc<[_]>, _>>()?;
         Ok(BodyPose {
             rig: Arc::clone(self),
             locals,
@@ -110,7 +110,7 @@ impl BodyPose {
         self.rig
             .nodes
             .iter()
-            .zip(&self.locals)
+            .zip(self.locals.iter())
             .map(|(n, t)| (n.entity, *t))
     }
 
@@ -129,7 +129,7 @@ impl BodyPose {
         let locals = self
             .locals
             .iter()
-            .zip(&other.locals)
+            .zip(other.locals.iter())
             .map(|(a, b)| Transform {
                 translation: a.translation + (b.translation - a.translation) * amount,
                 rotation: if a.rotation == b.rotation {
@@ -151,7 +151,7 @@ impl BodyPose {
 
     pub fn motions(&self) -> Result<HashMap<Entity, BoneMotion>, CollisionError> {
         let mut globals = Vec::<Affine3A>::with_capacity(self.locals.len());
-        for (node, local) in self.rig.nodes.iter().zip(&self.locals) {
+        for (node, local) in self.rig.nodes.iter().zip(self.locals.iter()) {
             let parent = node
                 .parent
                 .and_then(|p| globals.get(p))

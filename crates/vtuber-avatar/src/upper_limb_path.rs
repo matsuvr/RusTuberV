@@ -6,7 +6,6 @@ use crate::{
     upper_limb_body::{BodyCurve, BodyPose},
     upper_limb_solver::{Problem, SolveStatus},
 };
-use vtuber_core::arm_tracking::HandFingerPose;
 
 #[derive(Clone)]
 struct Segment {
@@ -54,23 +53,30 @@ impl JointPath {
         }
     }
 
-    /// Match playback to the producer period instead of displaying a
-    /// slow result in two frames and then freezing until the next one arrives.
-    /// A fast producer still supplies a pose each camera interval. A distant
-    /// IK branch/route must take as long as the equivalent local SQP steps;
-    /// a collision-free shortcut is not permission for a two-frame snap.
-    pub fn retime(&mut self, producer_seconds: f32) {
+    /// Use the remaining time in the producer interval, subject to the same
+    /// angular speed limit on short steps and distant IK branches alike.
+    pub fn retime(&mut self, producer_seconds: f32, camera: [bool; 2], priority: [f32; 2]) {
         for segment in self.segment.iter_mut().chain(&mut self.queued) {
             if !segment.eased {
                 let distance = segment
                     .from
                     .into_iter()
                     .zip(segment.to)
-                    .filter_map(|(a, b)| a.zip(b))
-                    .flat_map(|(a, b)| a.angles.into_iter().zip(b.angles))
-                    .map(|(a, b)| (b - a).abs())
+                    .zip(camera.into_iter().zip(priority))
+                    .filter_map(|((a, b), drive)| Some((a?, b?, drive)))
+                    .map(|(a, b, (tracked, speed))| {
+                        if tracked {
+                            a.reach_travel(b, speed)
+                        } else {
+                            a.angles
+                                .into_iter()
+                                .zip(b.angles)
+                                .map(|(a, b)| (b - a).abs())
+                                .fold(0.0, f32::max)
+                        }
+                    })
                     .fold(0.0_f32, f32::max);
-                let steps = (distance / crate::upper_limb_solver::MAX_STEP_RADIANS).max(1.0);
+                let steps = distance / crate::upper_limb_solver::MAX_STEP_RADIANS;
                 segment.duration = producer_seconds.max(RESPONSE_SECONDS * steps);
             }
         }
@@ -78,6 +84,16 @@ impl JointPath {
 
     pub fn busy(&self) -> bool {
         self.segment.is_some()
+    }
+
+    /// Drop only the unplayed suffix. The next CCD sweep must start
+    /// at this exact sample, including the body at the same phase.
+    pub fn redirect(&mut self) {
+        if self.segment.as_ref().is_some_and(|s| !s.eased) {
+            self.segment = None;
+            self.queued.clear();
+            self.route_seq = self.current_seq;
+        }
     }
 
     /// Install a route whose edges passed the same continuous
@@ -210,31 +226,6 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     (f64::from(a) + (f64::from(b) - f64::from(a)) * f64::from(t)) as f32
 }
 
-fn fingers(a: HandFingerPose, b: HandFingerPose, t: f32) -> HandFingerPose {
-    let lerp = |a, b| lerp(a, b, t);
-    let mut out = a;
-    for (q, b) in out
-        .fingers
-        .iter_mut()
-        .flatten()
-        .zip(b.fingers.into_iter().flatten())
-    {
-        *q = lerp(*q, b);
-    }
-    for (q, b) in out.spread.iter_mut().zip(b.spread) {
-        *q = lerp(*q, b);
-    }
-    for (q, b) in out.thumb.iter_mut().zip(b.thumb) {
-        *q = lerp(*q, b);
-    }
-    for (q, b) in out.thumb_cmc.iter_mut().zip(b.thumb_cmc) {
-        *q = lerp(*q, b);
-    }
-    out.thumb_spread = lerp(a.thumb_spread, b.thumb_spread);
-    out.constrain_spread();
-    out
-}
-
 pub(crate) fn interpolate(
     a: [Option<ArmJoints>; 2],
     b: [Option<ArmJoints>; 2],
@@ -253,14 +244,7 @@ pub(crate) fn interpolate(
                 for (q, target) in a.angles.iter_mut().zip(b.angles) {
                     *q = lerp(*q, target, t);
                 }
-                a.finger_weight = lerp(a.finger_weight, b.finger_weight, t);
                 a.rest_curl = lerp(a.rest_curl, b.rest_curl, t);
-                a.fingers = match (a.fingers, b.fingers) {
-                    (Some(a), Some(b)) => Some(fingers(a, b, t)),
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b),
-                    _ => None,
-                };
                 Some(a)
             }
             None => b.or(a),
@@ -442,8 +426,8 @@ pub(crate) fn check_transition(
         Some(rom_certified)
     };
     let check_capsules = |start: f32, end: f32| -> Option<bool> {
-        let endpoint_a = problem.kinematics(interpolate(from, to, start)).ok()?;
-        let endpoint_b = problem.kinematics(interpolate(from, to, end)).ok()?;
+        let endpoint_a = problem.pose(interpolate(from, to, start)).ok()?;
+        let endpoint_b = problem.pose(interpolate(from, to, end)).ok()?;
         let body_a = problem
             .body_curve
             .map(|c| c.at(start).motions())
@@ -455,12 +439,7 @@ pub(crate) fn check_transition(
         let motion = |evaluation: &crate::upper_limb_solver::Evaluation,
                       body: &std::collections::HashMap<_, _>,
                       bone| {
-            evaluation
-                .arms
-                .iter()
-                .flatten()
-                .find_map(|a| a.motion.get(&bone).copied())
-                .or_else(|| body.get(&bone).copied())
+            evaluation.motion(bone).or_else(|| body.get(&bone).copied())
         };
         // A twice differentiable point curve stays within M*(b-a)^2/8
         // of its endpoint chord when |x''| <= M. Swept capsules preserve
@@ -484,7 +463,7 @@ pub(crate) fn check_transition(
             // instead of spending the subdivision budget on an impossible
             // certificate (recursive bisection in motion validation).
             let mid = (start + end) * 0.5;
-            let pose = problem.kinematics(interpolate(from, to, mid)).ok()?;
+            let pose = problem.pose(interpolate(from, to, mid)).ok()?;
             let body = problem
                 .body_curve
                 .map(|c| c.at(mid).motions())
@@ -587,26 +566,6 @@ mod tests {
     }
 
     #[test]
-    fn deep_flexion_closes_spread_during_path_interpolation() {
-        let open = HandFingerPose {
-            fingers: [[0.0; 3]; 4],
-            spread: [0.35; 4],
-            thumb: [0.0; 2],
-            thumb_spread: 0.0,
-            thumb_cmc: [0.0; 2],
-        };
-        for sign in [-1.0, 1.0] {
-            let fist = HandFingerPose {
-                fingers: [[sign * 1.57, 0.0, 0.0]; 4],
-                spread: [0.0; 4],
-                ..open
-            };
-            assert_eq!(fingers(open, fist, 0.95).spread, [0.0; 4]);
-            assert_eq!(fingers(fist, open, 0.05).spread, [0.0; 4]);
-        }
-    }
-
-    #[test]
     fn subdivision_stops_at_collision_and_never_accepts_an_exhausted_budget() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = AtomicUsize::new(0);
@@ -634,6 +593,9 @@ mod tests {
         let mut b = a;
         a.angles = crate::upper_limb::BOUNDS.map(|(lo, _)| lo);
         b.angles = crate::upper_limb::BOUNDS.map(|(_, hi)| hi);
+        assert!(!a.valid() && !b.valid());
+        a.bound();
+        b.bound();
         let mut previous = 0.0;
         for i in 0..=100_000 {
             let t = i as f32 / 100_000.0;
@@ -664,11 +626,16 @@ mod tests {
         };
         let start = [Some(state(0.0, 0.5, -0.2, 0.7)), None];
         let target = [Some(state(0.12, 0.5, -0.2, 0.7)), None];
-        for (samples, duration) in [(2, RESPONSE_SECONDS), (6, 0.1), (12, 0.2)] {
+        for (samples, duration) in [
+            (2, RESPONSE_SECONDS * 0.5),
+            (2, RESPONSE_SECONDS),
+            (6, 0.1),
+            (12, 0.2),
+        ] {
             let mut path = JointPath::default();
             path.advance(&problem, start, 0.0).unwrap();
             path.advance(&problem, target, 0.0).unwrap();
-            path.retime(duration);
+            path.retime(duration, [true, false], [0.0; 2]);
             for tick in 1..=samples {
                 path.advance(&problem, target, duration / samples as f32)
                     .unwrap();
@@ -684,6 +651,76 @@ mod tests {
         let next = [Some(state(0.24, 0.5, -0.2, 0.7)), None];
         path.advance(&problem, next, remaining).unwrap();
         assert!((path.current[0].unwrap().angles[0] - 0.18).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn redirect_starts_at_the_displayed_sample_and_preserves_profile_easing() {
+        let chain = chain(ArmSide::Left);
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals: [None, None],
+            geometry: &CollisionGeometry::default(),
+            body: &HashMap::new(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let start = [Some(state(0.0, 0.5, -0.2, 0.7)), None];
+        let target = [Some(state(0.12, 0.5, -0.2, 0.7)), None];
+        for eased in [false, true] {
+            let mut path = JointPath::default();
+            path.advance(&problem, start, 0.0).unwrap();
+            path.transition_seconds = eased.then_some(RESPONSE_SECONDS);
+            path.advance(&problem, target, RESPONSE_SECONDS * 0.5)
+                .unwrap();
+            let sample = path.current;
+            path.redirect();
+            assert_eq!(path.busy(), eased);
+            assert_eq!(path.current, sample);
+            assert_eq!(
+                path.after_current_segment().current,
+                if eased { target } else { sample }
+            );
+            path.advance(&problem, start, RESPONSE_SECONDS * 0.5)
+                .unwrap();
+            if eased {
+                assert_eq!(path.current, target);
+            } else {
+                assert!(path.current[0].unwrap().angles[0] < sample[0].unwrap().angles[0]);
+                assert!(problem.feasible(&problem.evaluate(path.current).unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn shoulder_plane_timing_bounds_the_entire_swing_including_the_clavicle() {
+        for (lo, hi) in [(0.0, 0.1), (0.1, 0.4), (0.3, 1.2), (1.7, 1.8)] {
+            let a = state(0.0, lo, 0.0, 0.8);
+            let b = state(0.8, hi, 0.0, 0.8);
+            let mut path = JointPath {
+                segment: Some(Segment {
+                    from: [Some(a), None],
+                    to: [Some(b), None],
+                    elapsed: 0.0,
+                    duration: 0.0,
+                    eased: false,
+                    body: None,
+                }),
+                ..Default::default()
+            };
+            path.retime(RESPONSE_SECONDS, [true, false], [0.0; 2]);
+            let duration = path.segment.as_ref().unwrap().duration;
+            let budget = crate::upper_limb_solver::MAX_STEP_RADIANS * duration / RESPONSE_SECONDS;
+            for tick in 0..=20 {
+                let e = lo + (hi - lo) * tick as f32 / 20.0;
+                let swing = (2.0 * (0.5 * e).sin()).min(1.0);
+                assert!(budget + 1.0e-6 >= 0.8 * swing);
+            }
+            assert!(budget >= 0.8 * (0.140 + 0.079 + 0.028));
+            assert!(budget * 1.5 + 1.0e-6 >= hi - lo);
+            if hi < 0.5 {
+                assert!(budget < 0.8);
+            }
+        }
     }
 
     #[test]
@@ -706,7 +743,7 @@ mod tests {
         let mut path = JointPath::default();
         path.advance(&problem, [Some(a), None], 0.0).unwrap();
         path.advance(&problem, [Some(b), None], 0.0).unwrap();
-        path.retime(0.001);
+        path.retime(0.001, [true, false], [0.0; 2]);
         for _ in 0..12 {
             let previous = path.current[0].unwrap();
             path.advance(&problem, [Some(b), None], 1.0 / 60.0).unwrap();
@@ -891,6 +928,34 @@ mod tests {
         }
         assert_ne!(planned.current, path.current);
         assert_ne!(planned.current, [Some(b), None]);
+        // A camera sweep intercepted on the left must not halve the
+        // progress of the right arm when the combined edge is clear.
+        let right = crate::upper_limb::tests::chain(ArmSide::Right);
+        let camera = |binding| {
+            let mut goal =
+                crate::upper_limb_solver::ArmGoal::resting(binding, Default::default()).unwrap();
+            goal.view_axis = Some(Vec3::Z);
+            goal
+        };
+        let bilateral = Problem {
+            chains: [Some(&chain), Some(&right)],
+            goals: [Some(camera(&chain)), Some(camera(&right))],
+            ..problem
+        };
+        let from = [Some(a); 2];
+        let to = [Some(b); 2];
+        let edge = crate::upper_limb_planner::connect(
+            &bilateral,
+            from,
+            to,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let (end, _) = edge.first().unwrap();
+        assert_eq!(edge.len(), 1);
+        assert!(check_transition(&bilateral, from, *end));
+        assert!(end[0].unwrap().angles[0] < 0.9);
+        assert!(end[1].unwrap().travel_to(b) < 1.0e-5);
         let mut planned = path.clone();
         // A fresh live target also gets a feasible prefix immediately. Repeated
         // requests for a held goal eventually use the global route if needed.

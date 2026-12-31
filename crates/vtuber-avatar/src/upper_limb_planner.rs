@@ -81,7 +81,7 @@ impl Space<'_, '_> {
         // Most sampled configurations fail a joint bound; reject them before
         // posing capsules. Then stop at the first collision instead of computing
         // the full distance/Jacobian input that only the SQP needs.
-        let Ok(evaluation) = problem.kinematics(to) else {
+        let Ok(evaluation) = problem.pose(to) else {
             return false;
         };
         if !problem.feasible(&evaluation) {
@@ -89,12 +89,7 @@ impl Space<'_, '_> {
         }
         problem.geometry.pose_is_clear(
             &|bone| {
-                evaluation
-                    .arms
-                    .iter()
-                    .flatten()
-                    .find_map(|a| a.motion.get(&bone).copied())
-                    .or_else(|| problem.body.get(&bone).copied())
+                evaluation.motion(bone).or_else(|| problem.body.get(&bone).copied())
             },
             problem.contact_offset() - problem.tolerance,
         ) == Ok(true)
@@ -167,6 +162,9 @@ pub(crate) fn connect(
     // a feasible prefix using ordinary backtracking, even when the cheap local
     // solve finished before the next observation arrived. Starting global RRT
     // first would spend the whole camera interval and then discard its work.
+    let camera = problem
+        .goals
+        .map(|g| g.is_some_and(|g| g.view_axis.is_some()));
     let mut amount = 0.5;
     for _ in 0..8 {
         let point = std::array::from_fn(|i| {
@@ -176,11 +174,35 @@ pub(crate) fn connect(
                 .map_or(0.0, |(a, b)| a + (b - a) * amount)
         });
         if space.clear(start, point) {
+            // Try to finish the larger remaining reach while the obstructed
+            // arm takes its safe prefix. Retest the entire combined sweep,
+            // including the body. Never splice two separately cleared paths.
+            if camera == [true; 2] {
+                let [left, right] = std::array::from_fn(|i| {
+                    from.get(i)
+                        .copied()
+                        .flatten()
+                        .zip(to.get(i).copied().flatten())
+                        .map_or(0.0, |(a, b)| a.travel_to(b))
+                });
+                let order = if left >= right { [0, 9] } else { [9, 0] };
+                for offset in order {
+                    let mut extended = goal;
+                    for (out, part) in extended.iter_mut().zip(point).skip(9 - offset).take(9) {
+                        *out = part;
+                    }
+                    if space.clear(start, extended) {
+                        return Ok(vec![space.pose(extended)]);
+                    }
+                }
+            }
             return Ok(vec![space.pose(point)]);
         }
         amount *= 0.5;
     }
-    if obsolete.load(std::sync::atomic::Ordering::Relaxed) {
+    // A camera observation is short lived. Never route the arms through
+    // random intermediate postures to satisfy an obstructed observation.
+    if camera.contains(&true) || obsolete.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(SolveStatus::Solving);
     }
     let mut a = vec![Node {

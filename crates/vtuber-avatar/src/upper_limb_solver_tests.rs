@@ -319,7 +319,11 @@ fn neutral_solve_clears_hand_torso_contact_and_preserves_arm_lengths() {
 fn goal(joints: ArmJoints, chain: &ArmChainBinding) -> ArmGoal {
     let target = joints.forward(chain).unwrap();
     ArmGoal {
+        previous: None,
         wrist: target.wrist,
+        view_axis: None,
+        bend: None,
+        elbow_plane: None,
         elbow: Some(target.elbow),
         palm: target.palm,
         shoulder: Some(target.shoulder),
@@ -332,6 +336,566 @@ fn goal(joints: ArmJoints, chain: &ArmChainBinding) -> ArmGoal {
         shoulder_weight: 1.0,
         neutral: joints,
         neutral_girdle: None,
+    }
+}
+
+#[test]
+fn a_joint_forecast_only_extends_a_confirmed_sweep_in_the_image_plane() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let old = state(0.8, 0.9, 0.0, 0.7);
+        let now = state(0.8, 0.9, 0.0, 0.85);
+        let next = state(0.8, 0.9, 0.0, 1.0);
+        let project = ArmJoints::wrist_projection(&chain);
+        for mut q in [old, now, next] {
+            q.angles[4] = 0.75;
+            let pose = q.forward(&chain).unwrap();
+            assert!(project(q).unwrap().distance(pose.wrist - pose.shoulder) < 1.0e-6);
+        }
+        let mut last = goal(now, &chain);
+        last.view_axis = Some(Vec3::Z);
+        let mut observation = goal(next, &chain);
+        observation.view_axis = last.view_axis;
+        let target = observation
+            .predicted_wrist(&chain, now, old, &last)
+            .unwrap();
+        let motion = observation.wrist - last.wrist;
+        let extension = target - observation.wrist;
+        assert!(extension.dot(motion) > 0.0);
+        assert!(extension.length() < motion.length());
+        assert!(extension.z.abs() < 1.0e-6);
+        assert!(target.distance(last.shoulder.unwrap()) <= chain.rest.total_arm_length);
+        assert!(last.predicted_wrist(&chain, now, old, &last).is_none());
+        let mut reversed = goal(old, &chain);
+        reversed.view_axis = last.view_axis;
+        assert!(reversed.predicted_wrist(&chain, now, old, &last).is_none());
+        let mut palm_only = now;
+        palm_only.angles[4] += 0.22;
+        palm_only.angles[5] -= 0.18;
+        assert!(
+            observation
+                .predicted_wrist(&chain, now, palm_only, &last)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn a_wrist_still_behind_a_straight_reach_does_not_brake_against_the_gap() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let old = state(0.8, 0.9, 0.0, 0.7);
+        let now = state(0.8, 0.9, 0.0, 0.85);
+        let next = state(0.8, 0.9, 0.0, 1.0);
+        let mut last = goal(now, &chain);
+        last.view_axis = Some(Vec3::Z);
+        let mut measured = goal(next, &chain);
+        measured.view_axis = last.view_axis;
+        let direction = measured.observed_step(&chain, &last).normalize();
+        let lag = direction * (0.18 * chain.rest.total_arm_length);
+        last.wrist += lag;
+        measured.wrist += lag;
+        let predicted = measured.predicted_wrist(&chain, now, old, &last).unwrap();
+        let lead = (predicted - measured.wrist).dot(direction);
+        assert!(lead > 0.0 && lead <= measured.observed_step(&chain, &last).length());
+    }
+}
+
+#[test]
+fn uncrossing_can_catch_up_only_while_the_wrist_moves_outward() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        // The preceding goal was ahead, but contact held this pose.
+        let now = state(2.1, 0.9, -0.2, 0.2);
+        let old = now;
+        let mut last = goal(now, &chain);
+        last.view_axis = Some(Vec3::Z);
+        let outward = Vec3::X * chain.side.outward_sign();
+        let length = chain.rest.total_arm_length;
+        assert!((last.wrist - last.shoulder.unwrap()).dot(outward) < -0.2 * length);
+        last.wrist += 0.05 * length * outward;
+        let mut opening = last;
+        opening.wrist += 0.10 * length * outward;
+        let ahead = opening.predicted_wrist(&chain, now, old, &last).unwrap();
+        let recovered = (ahead - opening.wrist).dot(outward);
+        assert!((recovered - 0.05 * length).abs() < 1.0e-6);
+        assert!(last.predicted_wrist(&chain, now, old, &last).is_none());
+        let mut released = last;
+        released.wrist -= (released.wrist - released.shoulder.unwrap()).dot(outward) * outward;
+        assert!(released.predicted_wrist(&chain, now, old, &last).is_none());
+        assert!(ahead.distance(last.shoulder.unwrap()) <= chain.rest.total_arm_length);
+        let mut closing = last;
+        closing.wrist -= 0.18 * chain.rest.total_arm_length * outward;
+        assert!(closing.predicted_wrist(&chain, now, old, &last).is_none());
+    }
+}
+
+#[test]
+fn end_range_cost_rises_progressively_and_releases_on_return() {
+    let rest = state(0.9, 1.2, -0.3, 0.6);
+    let cost = |pose, margin| {
+        joint_resistance(pose, rest, [margin; 27], [1.0; 27])
+            .map(|r| r * r)
+            .sum::<f64>()
+    };
+    assert_eq!(cost(rest, 0.5), 0.0);
+    assert!(cost(rest, 0.0) > 2.0 * cost(rest, 0.1));
+    for index in [1, 2, 3, 4, 5, 6, 7, 8] {
+        let (lo, hi) = crate::upper_limb::BOUNDS[index];
+        for limit in [lo, hi] {
+            if index == 1 && limit == lo {
+                continue; // Lowering the arm has no overhead cost.
+            }
+            let at = |fraction| {
+                let mut next = rest;
+                next.angles[index] += fraction * (limit - rest.angles[index]);
+                cost(next, 1.0)
+            };
+            assert!(
+                at(1.0) - at(0.9) > at(0.9) - at(0.8),
+                "joint {index}, stop {limit}"
+            );
+            assert_eq!(at(0.0), 0.0);
+        }
+    }
+    let mut wrist = rest;
+    wrist.angles[5] = 0.58;
+    let straight = cost(wrist, 1.0);
+    wrist.angles[6] = 0.24;
+    assert!(cost(wrist, 1.0) > straight);
+}
+
+#[test]
+fn a_visible_open_elbow_resists_folding_for_a_foreshortened_wrist() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let seed = state(0.9, 1.2, -0.3, 1.0);
+        let mut target = goal(seed, &chain);
+        target.view_axis = Some(Vec3::Z);
+        target.neutral_girdle = Some(Vec2::new(seed.angles[7], seed.angles[8]));
+        let shoulder = target.shoulder.unwrap();
+        target.wrist = shoulder + 0.5 * (target.wrist - shoulder);
+        let solve = |bend| {
+            let problem = Problem {
+                chains: [Some(&chain), None],
+                goals: [Some(ArmGoal { bend, ..target }), None],
+                geometry: &CollisionGeometry::default(),
+                body: &HashMap::new(),
+                body_curve: None,
+                tolerance: 64.0 * f32::EPSILON,
+            };
+            let (next, status) = problem.solve([Some(seed), None], 8);
+            assert!(matches!(status, SolveStatus::Feasible { .. }));
+            let result = next[0].unwrap();
+            assert!(result.forward(&chain).unwrap().joint_margin >= 0.0);
+            result.angles[3]
+        };
+        assert!(solve(Some(0.7)) < solve(None));
+    }
+}
+
+#[test]
+fn an_expired_camera_step_resumes_the_same_constrained_solution() {
+    use bevy::tasks::futures_lite::future;
+    let arm = chain(ArmSide::Left);
+    let seed = state(0.8, 0.7, -0.3, 1.0);
+    let mut target = goal(state(1.2, 1.0, -0.2, 1.2), &arm);
+    target.view_axis = Some(Vec3::Z);
+    target.neutral = seed;
+    target.neutral_girdle = Some(Vec2::new(seed.angles[7], seed.angles[8]));
+    let problem = Problem {
+        chains: [Some(&arm), None],
+        goals: [Some(target), None],
+        geometry: &CollisionGeometry::default(),
+        body: &HashMap::new(),
+        body_curve: None,
+        tolerance: 64.0 * f32::EPSILON,
+    };
+    let seed = [Some(seed), None];
+    let expired = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    let mut task = Box::pin(problem.camera_step(seed, expired));
+    assert!(future::block_on(future::poll_once(&mut task)).is_none());
+    let resumed = future::block_on(task);
+    assert!(matches!(resumed.1, SolveStatus::Feasible { .. }));
+    assert_eq!(resumed.0, problem.solve(seed, 1).0);
+    assert_ne!(resumed.0, seed);
+    assert!(crate::upper_limb_path::check_transition(
+        &problem, seed, resumed.0
+    ));
+}
+
+#[test]
+fn a_lift_across_the_chest_turns_in_front_from_the_lower_pole() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let start = state(0.0, 0.025, -0.15, 0.5);
+        let mut target = goal(state(2.1, 0.9, -0.2, 1.1), &chain);
+        target.view_axis = Some(Vec3::Z);
+        target.elbow_plane = Some((2.1, 0.9_f32.sin()));
+        target.neutral = start;
+        target.neutral_girdle = Some(Vec2::new(start.angles[7], start.angles[8]));
+        target.palm = None;
+        target.weight.palm = 0.0;
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals: [Some(target), None],
+            geometry: &CollisionGeometry::default(),
+            body: &HashMap::new(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let mut pose = [Some(start), None];
+        let error = |pose: ArmJoints| {
+            target
+                .wrist_error(&chain, &pose.forward(&chain).unwrap())
+                .length()
+        };
+        for tick in 0..5 {
+            let (next, status) = problem.solve(pose, 1);
+            assert!(matches!(status, SolveStatus::Feasible { .. }));
+            assert!(crate::upper_limb_path::check_transition(
+                &problem, pose, next
+            ));
+            let arm = next[0].unwrap();
+            assert!(pose[0].unwrap().travel_to(arm) <= MAX_STEP_RADIANS + 1.0e-5);
+            if tick == 0 {
+                assert!(arm.angles[0] > 0.2, "{arm:?}");
+            }
+            pose = next;
+        }
+        assert!(pose[0].unwrap().angles[1] > 0.15);
+        assert!(error(pose[0].unwrap()) < 0.6 * error(start), "{pose:?}");
+    }
+}
+
+#[test]
+fn a_released_wrist_catches_up_without_borrowing_torso_motion() {
+    let chain = chain(ArmSide::Left);
+    let start = state(0.8, 0.9, 0.0, 0.7);
+    let mut last = goal(start, &chain);
+    last.view_axis = Some(Vec3::Z);
+    let mut target = goal(state(0.8, 0.9, 0.0, 0.88), &chain);
+    target.view_axis = last.view_axis;
+    target.neutral = start;
+    target.neutral_girdle = Some(Vec2::new(start.angles[7], start.angles[8]));
+    let mut shifted = last;
+    let translation = Vec3::new(0.08, 0.15, -0.1);
+    shifted.shoulder = shifted.shoulder.map(|p| p + translation);
+    shifted.wrist += translation + 0.2 * Vec3::Z;
+    let still = shifted.observed_step(&chain, &last);
+    assert_eq!(target.wrist_drive(&chain, still), Vec3::ZERO);
+    let stationary = shifted.recovery_motion(&chain, start).unwrap();
+    assert!(stationary.wrist_step.length() < 1e-6);
+    let recovered = target.recovery_motion(&chain, start).unwrap();
+    assert_eq!(recovered.anchor, start);
+    assert_eq!(recovered.lift, 0.0);
+    let error = |motion| {
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals: [
+                Some(ArmGoal {
+                    previous: Some(CameraMotion {
+                        anchor: start,
+                        wrist_step: motion,
+                        lift: 0.0,
+                    }),
+                    ..target
+                }),
+                None,
+            ],
+            geometry: &CollisionGeometry::default(),
+            body: &HashMap::new(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let seed = [Some(start), None];
+        let (next, status) = problem.solve(seed, 1);
+        assert!(matches!(status, SolveStatus::Feasible { .. }));
+        assert!(crate::upper_limb_path::check_transition(
+            &problem, seed, next
+        ));
+        let arm = next[0].unwrap();
+        assert!(start.travel_to(arm) <= MAX_STEP_RADIANS + 1.0e-5);
+        target
+            .wrist_error(&chain, &arm.forward(&chain).unwrap())
+            .length()
+    };
+    let step = target.observed_step(&chain, &last);
+    assert!(error(step) < error(still));
+    assert!(error(recovered.wrist_step) < error(still));
+    assert_eq!(error(-step), error(still));
+}
+
+#[test]
+fn a_posterior_arm_starts_turning_before_an_inward_crossing() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let arm = state(-1.0, 0.6, 0.0, 0.7);
+        let mut target = goal(arm, &chain);
+        target.view_axis = Some(Vec3::Z);
+        let step = Vec3::X * side.outward_sign() * 0.1 * chain.rest.total_arm_length;
+        let turn = |distance: f32, motion: f32| {
+            let mut current = target;
+            current.wrist = target.shoulder.unwrap() + step * distance;
+            let last = ArmGoal {
+                wrist: current.wrist + step * motion,
+                ..target
+            };
+            current.previous = Some(current.camera_motion(&chain, arm, &last));
+            current.turn_before_crossing(&chain, arm)
+        };
+        let speed = MAX_STEP_RADIANS / arm.plane_scale();
+        assert!(turn(3.0, 1.0).is_none());
+        assert!((turn(1.75, 1.0).unwrap() - (1.0 - 1.75 * speed)).abs() < 1.0e-5);
+        assert!(turn(0.0, 1.0).unwrap() <= speed);
+        assert!(turn(0.0, -1.0).is_none());
+        assert!(turn(0.0, 0.0).is_none());
+    }
+}
+
+#[test]
+fn a_rising_elbow_reserves_only_the_elevation_that_cannot_wait() {
+    let chain = chain(ArmSide::Left);
+    let pose = |e: f32| {
+        let mut target = goal(state(1.0, e, 0.0, 0.7), &chain);
+        target.elbow_plane = Some((1.0, e.sin()));
+        target.view_axis = Some(Vec3::Z);
+        target
+    };
+    let old = pose(0.6);
+    let anchor = old.neutral;
+    let budget = MAX_STEP_RADIANS / ArmJoints::REACH_SCALE;
+    let rising = pose(0.6 + budget);
+    let motion = rising.camera_motion(&chain, anchor, &old);
+    assert!((motion.lift - 0.6 - budget).abs() < 1.0e-5);
+    assert_eq!(rising.camera_motion(&chain, anchor, &rising).lift, 0.0);
+    assert_eq!(old.camera_motion(&chain, anchor, &rising).lift, 0.0);
+    let stopped = ArmGoal {
+        wrist: old.wrist,
+        shoulder: old.shoulder,
+        ..rising
+    };
+    assert_eq!(stopped.camera_motion(&chain, anchor, &old).lift, 0.0);
+
+    // A noisy elbow can rise by a full interval while a crossed arm
+    // continues folding. Its forecast must not affect either joint.
+    let folding = pose(0.6 + 1.5 * budget);
+    let motion = folding.camera_motion(&chain, anchor, &old);
+    assert!(motion.lift > 0.6 + budget);
+    let solve = |lift| {
+        let target = ArmGoal {
+            previous: Some(CameraMotion { lift, ..motion }),
+            bend: Some(1.2),
+            ..folding
+        };
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals: [Some(target), None],
+            geometry: &CollisionGeometry::default(),
+            body: &HashMap::new(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let (next, status) = problem.solve([Some(anchor), None], 1);
+        assert!(matches!(status, SolveStatus::Feasible { .. }));
+        next
+    };
+    assert_eq!(solve(motion.lift), solve(0.0));
+}
+
+#[test]
+fn the_wrist_brakes_before_the_third_step_runs_out_of_elbow_travel() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let limit = crate::arm::ELBOW_FLEXION_LIMIT_RAD;
+        let pose = |remaining| state(0.8, 0.9, 0.0, limit - remaining);
+        let forecast = |remaining: f32| {
+            let now = pose(remaining);
+            let mut last = goal(now, &chain);
+            let mut observed = goal(pose(remaining - 0.15), &chain);
+            last.view_axis = Some(Vec3::X);
+            observed.view_axis = last.view_axis;
+            let step = observed.observed_step(&chain, &last);
+            assert!(step.length() > ArmGoal::NOISE_RADIUS * chain.rest.total_arm_length);
+            observed.predicted_wrist(&chain, now, pose(remaining + 0.15), &last)
+        };
+        assert!(forecast(0.65).is_some());
+        // The first 0.15 rad is available in either case. At the second
+        // position there is only 0.05 rad left for two more intervals.
+        assert!(forecast(0.2).is_none());
+    }
+}
+
+#[test]
+fn a_long_reach_does_not_fold_the_elbow_to_shortcut_the_swing() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let start = state(1.55, 0.34, -0.2, 0.80);
+        let mut target = goal(state(2.1, 2.45, -0.2, 0.20), &chain);
+        target.view_axis = Some(Vec3::Z);
+        target.elbow_plane = Some((2.1, 2.45_f32.sin()));
+        target.bend = Some(0.20);
+        target.neutral = start;
+        target.neutral_girdle = Some(Vec2::new(start.angles[7], start.angles[8]));
+        target.palm = None;
+        target.weight.palm = 0.0;
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals: [Some(target), None],
+            geometry: &CollisionGeometry::default(),
+            body: &HashMap::new(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let mut pose = [Some(start), None];
+        for _ in 0..3 {
+            let (next, status) = problem.solve(pose, 1);
+            assert!(matches!(status, SolveStatus::Feasible { .. }));
+            assert!(crate::upper_limb_path::check_transition(
+                &problem, pose, next
+            ));
+            let arm = next[0].unwrap();
+            assert!(pose[0].unwrap().travel_to(arm) <= MAX_STEP_RADIANS + 1.0e-5);
+            assert!(arm.angles[3] <= start.angles[3] + 0.12, "{arm:?}");
+            pose = next;
+        }
+        let arm = pose[0].unwrap();
+        assert!(arm.angles[1] > 1.05, "{arm:?}");
+        let wrist = arm.forward(&chain).unwrap();
+        assert!(wrist.wrist.y > wrist.shoulder.y - 0.3 * chain.rest.total_arm_length);
+    }
+}
+
+#[test]
+fn shoulder_rotation_recovers_a_wrist_arc_around_a_stationary_elbow() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let seed = state(0.9, 1.2, -0.3, 1.2);
+        let start = seed.forward(&chain).unwrap();
+        for turn in [-0.45, 0.45] {
+            let mut wanted = seed;
+            wanted.angles[2] += turn;
+            let mut target = goal(wanted, &chain);
+            target.view_axis = Some(Vec3::Z);
+            target.neutral = seed;
+            target.neutral_girdle = Some(Vec2::new(seed.angles[7], seed.angles[8]));
+            target.palm = None;
+            target.weight.palm = 0.0;
+            let problem = Problem {
+                chains: [Some(&chain), None],
+                goals: [Some(target), None],
+                geometry: &CollisionGeometry::default(),
+                body: &HashMap::new(),
+                body_curve: None,
+                tolerance: 64.0 * f32::EPSILON,
+            };
+            let (next, status) = problem.solve([Some(seed), None], 6);
+            assert!(matches!(status, SolveStatus::Feasible { .. }));
+            let solved = next[0].unwrap();
+            let arm = solved.forward(&chain).unwrap();
+            assert!(solved.valid() && arm.joint_margin >= 0.0);
+            assert!((solved.angles[2] - seed.angles[2]) * turn.signum() > 0.2);
+            assert!(arm.elbow.distance(start.elbow) < 0.02 * chain.rest.total_arm_length);
+            assert!(arm.wrist.distance(target.wrist) < 0.2 * start.wrist.distance(target.wrist));
+        }
+    }
+}
+
+#[test]
+fn camera_palm_twist_never_uses_the_upper_arm_as_a_free_axis() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let seed = state(0.9, 1.2, -0.3, 0.8);
+        let mut target = goal(seed, &chain);
+        target.view_axis = Some(Vec3::Z);
+        target.neutral_girdle = Some(Vec2::new(seed.angles[7], seed.angles[8]));
+        let axial = seed.angles[2];
+        let palm = target.palm.unwrap();
+        for turn in [-1.0, 1.0] {
+            target.palm = Some(PalmBasis {
+                normal: Quat::from_axis_angle(palm.forward, turn) * palm.normal,
+                forward: palm.forward,
+            });
+            let problem = Problem {
+                chains: [Some(&chain), None],
+                goals: [Some(target), None],
+                geometry: &CollisionGeometry::default(),
+                body: &HashMap::new(),
+                body_curve: None,
+                tolerance: 64.0 * f32::EPSILON,
+            };
+            let (first, _) = problem.solve([Some(seed), None], 1);
+            assert!((first[0].unwrap().angles[2] - axial).abs() < 1.0e-5);
+            let (next, status) = problem.solve([Some(seed), None], 6);
+            assert!(matches!(status, SolveStatus::Feasible { .. }));
+            let solved = next[0].unwrap();
+            let arm = solved.forward(&chain).unwrap();
+            // Rolling the radius also moves the wrist slightly. Any ensuing
+            // correction must stay small even after several solver steps.
+            assert!((solved.angles[2] - axial).abs() < 0.1);
+            assert!(arm.elbow.distance(target.elbow.unwrap()) < 0.02 * chain.rest.total_arm_length);
+            assert!(solved.valid());
+            assert!((solved.angles[4] - seed.angles[4]).abs() > 0.01);
+            assert!(solved.forward(&chain).unwrap().joint_margin >= 0.0);
+        }
+    }
+}
+
+#[test]
+fn a_wide_sweep_leaves_less_flexion_than_a_close_reach_at_any_depth() {
+    let chain = chain(ArmSide::Left);
+    let mut target = goal(state(0.9, 1.2, -0.3, 0.8), &chain);
+    target.view_axis = Some(Vec3::Z);
+    let base = target.shoulder.unwrap();
+    let length = chain.rest.total_arm_length;
+    for depth in [-0.1, 0.0, 0.1] {
+        target.wrist = base + length * Vec3::new(0.3, 0.4, depth);
+        assert_eq!(target.extension(&chain), 0.0);
+        target.wrist = base + length * Vec3::new(0.7, 0.7, depth);
+        assert!(target.extension(&chain) > 0.9);
+    }
+}
+
+#[test]
+fn a_fast_reach_trades_depth_for_screen_accuracy_only_while_moving() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let start = state(0.9, 1.2, -0.3, 0.8);
+        let mut target = goal(start, &chain);
+        target.view_axis = Some(Vec3::Z);
+        let mut arm = start.forward(&chain).unwrap();
+        arm.wrist += Vec3::new(0.04, 0.0, 0.04) * chain.rest.total_arm_length;
+        let still = target.wrist_error(&chain, &arm);
+        target.previous = Some(CameraMotion {
+            anchor: start,
+            wrist_step: Vec3::X * (0.15 * chain.rest.total_arm_length),
+            lift: 0.0,
+        });
+        let moving = target.wrist_error(&chain, &arm);
+        assert!(moving.x > still.x && moving.z < still.z);
+        target.previous.as_mut().unwrap().wrist_step = Vec3::ZERO;
+        assert_eq!(target.wrist_error(&chain, &arm), still);
+    }
+}
+
+#[test]
+fn a_camera_wrist_is_relative_to_its_shoulder_and_uses_the_view_plane() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let joints = state(0.9, 1.2, -0.3, 0.8);
+        let mut target = goal(joints, &chain);
+        let mut arm = joints.forward(&chain).unwrap();
+        let shift = Vec3::new(-0.02, 0.04, 0.01);
+        arm.shoulder += shift;
+        arm.wrist += shift;
+        assert!(target.wrist_error(&chain, &arm).length() > 0.05);
+        target.view_axis = Some(Vec3::X);
+        assert!(target.wrist_error(&chain, &arm).length() < 1.0e-6);
+        arm.wrist += Vec3::new(0.02, 0.0, -0.02) * chain.rest.total_arm_length;
+        let error = target.wrist_error(&chain, &arm);
+        assert!((error.x - 0.02).abs() < 1.0e-6);
+        assert!(error.y.abs() < 1.0e-6);
+        assert!((error.z + 0.08).abs() < 1.0e-6);
     }
 }
 
@@ -508,6 +1072,43 @@ fn unreachable_palm_rotation_does_not_pull_the_arm_away_from_its_positions() {
     assert!(arm.wrist.distance(original.wrist) < chain.rest.total_arm_length * 0.05);
     assert!(arm.elbow.distance(original.elbow) < chain.rest.total_arm_length * 0.05);
     assert!(result.error < problem.evaluate(start).unwrap().error);
+}
+
+#[test]
+fn partial_palm_acquisition_turns_the_hand_and_tracks_the_wrist_goal() {
+    for side in [ArmSide::Left, ArmSide::Right] {
+        let chain = chain(side);
+        let initial = state(1.0, 1.2, -0.4, 1.0);
+        let mut wanted = initial;
+        // Axial rotation moves the radius around the ulna. The wrist goal
+        // belongs to the turned pose, not the initial pronation angle.
+        wanted.angles[4] = 0.8;
+        let mut target = goal(wanted, &chain);
+        target.neutral = initial;
+        target.neutral_girdle = Some(Vec2::new(initial.angles[7], initial.angles[8]));
+        target.weight.palm = 0.6;
+        let geometry = CollisionGeometry::default();
+        let body = HashMap::new();
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals: [Some(target), None],
+            geometry: &geometry,
+            body: &body,
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON * chain.rest.total_arm_length,
+        };
+        let (solved, status) = problem.solve([Some(initial), None], 32);
+        assert!(matches!(status, SolveStatus::Feasible { .. }));
+        let displayed = solved[0].unwrap().forward(&chain).unwrap();
+        let error = displayed
+            .palm
+            .unwrap()
+            .normal
+            .angle_between(target.palm.unwrap().normal);
+        assert!(error < 0.45, "{side:?} palm error: {error}");
+        let distance = displayed.wrist.distance(target.wrist) / chain.rest.total_arm_length;
+        assert!(distance < 0.02, "{side:?} wrist error: {distance}");
+    }
 }
 
 #[test]
@@ -712,8 +1313,8 @@ fn with_linearization_fixture(check: impl FnOnce(Problem<'_>, [Option<ArmJoints>
             translation: Vec3::ZERO,
         },
     )]);
-    body.extend(current[0].unwrap().forward(&left).unwrap().motion);
-    body.extend(current[1].unwrap().forward(&right).unwrap().motion);
+    body.extend(current[0].unwrap().forward(&left).unwrap().motion.into_iter().flatten());
+    body.extend(current[1].unwrap().forward(&right).unwrap().motion.into_iter().flatten());
     let problem = Problem {
         chains: [Some(&left), Some(&right)],
         goals: [
@@ -847,7 +1448,11 @@ pub(super) fn uncached_kinematics_near(
             let mut distance = |a: Vec3, b: Vec3, weight: f32| {
                 residuals.extend(((a - b) * weight.sqrt()).to_array().map(f64::from))
             };
-            distance(pose.wrist / scale, goal.wrist / scale, goal.weight.wrist);
+            distance(
+                goal.wrist_error(chain, &pose),
+                Vec3::ZERO,
+                goal.weight.wrist,
+            );
             if let Some(elbow) = goal.elbow {
                 distance(pose.elbow / scale, elbow / scale, goal.weight.pole);
             }
@@ -926,7 +1531,12 @@ pub(super) fn uncached_kinematics_near(
                         } else {
                             1.0 - goal.weight.palm
                         };
-                        f64::from((q - neutral) * weight.sqrt())
+                        let lever = if goal.neutral_girdle.is_some() && goal.palm.is_some() {
+                            crate::tracked_arm::palm_length(chain).map_or(1.0, |palm| palm / scale)
+                        } else {
+                            1.0
+                        };
+                        f64::from((q - neutral) * lever * weight.sqrt())
                     }),
             );
             // Unobserved SC motion is estimated from the published
@@ -1080,8 +1690,8 @@ fn cached_arm_differences_match_full_fk_residuals_contacts_jacobians_and_solutio
                             .unwrap();
                         let whole = full.kinematics_near(sample, Some(&evaluation)).unwrap();
                         assert_same_evaluation(&partial, &whole);
-                        let partial = optimized.evaluate_geometry(partial, None).unwrap();
-                        let whole = full.evaluate_geometry(whole, None).unwrap();
+                        let partial = optimized.evaluate_geometry(partial).unwrap();
+                        let whole = full.evaluate_geometry(whole).unwrap();
                         assert_same_evaluation(&partial, &whole);
                         assert_eq!(problem.feasible(&partial), problem.feasible(&whole));
                     }

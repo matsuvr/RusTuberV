@@ -14,8 +14,151 @@ use crate::{
 };
 use bevy::prelude::*;
 use bevy_vrm1::prelude::RestGlobalTransform;
+use vtuber_core::arm_tracking::{ArmPositionSource, HandFingerPose};
+use vtuber_tracking::arm_tracking::ArmForecast;
 
 const SOLVE_INTERVAL_SECONDS: f32 = 1.0 / 30.0;
+const RENDER_INTERVAL_SECONDS: f32 = 1.0 / 60.0;
+
+// A live camera can steer at each display tick. Without new evidence
+// keep integrating the admitted segment, not another camera observation.
+fn solve_due(fresh: bool, camera: bool, elapsed: f32) -> bool {
+    fresh
+        || elapsed
+            >= if camera {
+                RENDER_INTERVAL_SECONDS * 0.75
+            } else {
+                SOLVE_INTERVAL_SECONDS
+            }
+}
+
+/// Sample the displayed joints at camera boundaries, before redirecting
+/// the path. The observation is a correction, never a new skeletal pose.
+#[derive(Clone, Copy, Default)]
+struct ArmMotion {
+    sample: Option<ArmJoints>,
+    displayed: Option<[Vec2; 2]>,
+    forecast: Option<ArmForecast>,
+    elapsed: f32,
+    coast: Option<ArmJoints>,
+    misses: u8,
+    rejoining: bool,
+    weight: f32,
+}
+
+impl ArmMotion {
+    /// Only poses admitted for display contribute to the next association.
+    /// The rays are shoulder-relative, so torso translation cannot swap hands.
+    fn remember(&mut self, current: [Vec2; 2], dt: f32) {
+        let [elbow, wrist] = current;
+        let [old_elbow, old_wrist] = self.displayed.replace(current).unwrap_or(current);
+        let horizon = if dt > 0.0 && dt <= SOLVE_INTERVAL_SECONDS && self.misses < 2 {
+            RENDER_INTERVAL_SECONDS / dt
+        } else {
+            0.0
+        };
+        let predict = |p: Vec2, last: Vec2, limit| {
+            (p + ((p - last) * horizon).clamp_length_max(limit)).to_array()
+        };
+        self.forecast = Some(ArmForecast {
+            elbow: predict(elbow, old_elbow, 0.09),
+            wrist: predict(wrist, old_wrist, 0.16),
+        });
+    }
+
+    /// Keep the correction active while the first returning image is held.
+    fn update(
+        &mut self,
+        current: Option<ArmJoints>,
+        weight: f32,
+        observed: bool,
+        fresh: bool,
+        dt: f32,
+    ) -> bool {
+        let Some(now) = current.filter(|_| weight > 0.0) else {
+            *self = Self::default();
+            return false;
+        };
+        self.elapsed += dt;
+        if observed {
+            if fresh || self.coast.is_some() {
+                self.sample = Some(now);
+                self.elapsed = 0.0;
+            }
+            self.weight = weight;
+            self.misses = 0;
+            self.rejoining = self.coast.take().is_some() || (self.rejoining && !fresh);
+            return self.rejoining;
+        }
+        self.rejoining = false;
+        // One forecast per missing image, including a stalled pose worker.
+        // A render refresh or a hand-only replacement cannot add another step.
+        if self.misses >= 3
+            || (self.coast.is_some() && !fresh && self.elapsed < SOLVE_INTERVAL_SECONDS)
+        {
+            return false;
+        }
+        let mut target = now;
+        if let Some(previous) = self.sample
+            && self.misses < 2
+            && weight >= self.weight
+            && self.elapsed > 0.0
+            && self.elapsed < 2.0 * SOLVE_INTERVAL_SECONDS
+        {
+            let gain = if self.misses == 0 { 1.0 } else { 0.5 };
+            let scale = gain * SOLVE_INTERVAL_SECONDS / self.elapsed.max(RENDER_INTERVAL_SECONDS);
+            target = now.extrapolate(previous, scale);
+        }
+        self.sample = Some(now);
+        self.elapsed = 0.0;
+        self.misses += 1;
+        self.coast = Some(target);
+        false
+    }
+
+    /// With no elbow to correct a turn, keep unit gain near rest and
+    /// soften the forecast above 8% of arm length per camera interval.
+    fn free_reach(&self, chain: &crate::arm::ArmChainBinding, mut target: ArmJoints) -> ArmJoints {
+        let Some(start) = self.sample.filter(|s| *s != target) else {
+            return target;
+        };
+        let project = ArmJoints::wrist_projection(chain);
+        let Some((from, to)) = project(start).zip(project(target)) else {
+            return start;
+        };
+        let radius = 0.08 * chain.rest.total_arm_length;
+        let fraction = radius / (radius * radius + from.distance_squared(to)).sqrt();
+        for (angle, initial) in target.angles.iter_mut().zip(start.angles).take(4) {
+            *angle = initial + fraction * (*angle - initial);
+        }
+        target
+    }
+
+    /// The measured upper arm already carries the forearm. Keep only
+    /// travel it has not covered, favouring the elbow on a reversal.
+    fn correct_from_elbow(
+        &self,
+        goal: &mut ArmGoal,
+        chain: &crate::arm::ArmChainBinding,
+        target: ArmJoints,
+    ) {
+        if self.misses > 2 {
+            return;
+        }
+        let project = ArmJoints::wrist_projection(chain);
+        let Some((from, to)) = self.sample.and_then(&project).zip(project(target)) else {
+            return;
+        };
+        let velocity = to - from;
+        let origin = goal.shoulder.unwrap_or(chain.rest.upper_arm.position);
+        let delta = origin + to - goal.wrist;
+        let reach = chain.rest.total_arm_length;
+        let radius2 = (0.15 * reach).powi(2);
+        let gain = (delta.dot(velocity) / (velocity.length_squared() + (0.02 * reach).powi(2)))
+            .clamp(0.0, 1.0);
+        goal.wrist += velocity * (gain * radius2 / (radius2 + delta.length_squared()));
+    }
+}
 
 #[derive(Resource, Default)]
 #[doc(hidden)]
@@ -35,6 +178,12 @@ pub struct UpperLimbState {
     neutral: Option<NeutralSolution>,
     recovery_seed: Option<[Option<ArmJoints>; 2]>,
     solve_elapsed: f32,
+    sample_age: f32,
+    reach_priority: [f32; 2],
+    previous_anchor: [Option<ArmJoints>; 2],
+    motion: [ArmMotion; 2],
+    motion_seq: Option<vtuber_core::FrameSeq>,
+    mirrored: bool,
     body_rig: Option<std::sync::Arc<BodyRig>>,
     neutral_body: Option<BodyPose>,
     neutral_motions:
@@ -43,20 +192,30 @@ pub struct UpperLimbState {
 }
 
 impl UpperLimbState {
+    /// Camera-space predictions in anatomical order, before presentation mirroring.
+    pub fn arm_forecast(&self, generation: crate::AvatarGeneration) -> Option<[ArmForecast; 2]> {
+        if self.generation != Some(generation)
+            || !matches!(self.status, Some(SolveStatus::Feasible { .. }))
+        {
+            return None;
+        }
+        let [left, right] = &self.motion;
+        let mut pair = [left.forecast?, right.forecast?];
+        if self.mirrored {
+            pair.reverse();
+            for arm in &mut pair {
+                let [x, _] = &mut arm.elbow;
+                *x = -*x;
+                let [x, _] = &mut arm.wrist;
+                *x = -*x;
+            }
+        }
+        Some(pair)
+    }
+
     /// Observation that produced the interpolated path last written to the compositor.
     pub fn displayed_path_seq(&self) -> Option<vtuber_core::FrameSeq> {
         self.displayed_path_seq
-    }
-
-    /// Coordinates of the admitted path, independent of render-only skin roll.
-    pub(crate) fn joint_angles(
-        &self,
-        generation: crate::lifecycle::AvatarGeneration,
-    ) -> [Option<[f32; 9]>; 2] {
-        if self.generation != Some(generation) {
-            return [None, None];
-        }
-        self.path.current.map(|arm| arm.map(|arm| arm.angles))
     }
 
     pub(crate) fn owns_bone(&self, bone: Entity) -> bool {
@@ -93,6 +252,21 @@ impl Drop for PendingSolve {
         self.obsolete
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+// Poll once on the frame thread. The first yield transfers the very same
+// computation, including its incumbent and derivatives, to the worker.
+fn local_step_this_tick<T>(
+    task: impl Future<Output = T>,
+    camera_wrist: bool,
+    path_busy: bool,
+    remaining: f32,
+) -> Option<T> {
+    if !camera_wrist || path_busy || remaining <= 0.0 {
+        return None;
+    }
+    use bevy::tasks::futures_lite::future;
+    future::block_on(future::poll_once(task))
 }
 
 /// Join the preceding solve before advancing a fixed-observation replay tick.
@@ -174,6 +348,8 @@ pub fn update_upper_limb_targets(
         state.pending = None;
         state.queued = None;
         state.solved_goals = None;
+        state.motion = Default::default();
+        state.previous_anchor = [None; 2];
     }
     if power.sleeping {
         return;
@@ -181,6 +357,8 @@ pub fn update_upper_limb_targets(
     state.solve_elapsed += time.delta_secs();
     for change in profile_changes.read().filter(|c| &c.model_id == model_id) {
         state.solved_goals = None;
+        state.motion = Default::default();
+        state.previous_anchor = [None; 2];
         state.path.transition_seconds = Some(if change.return_to_default {
             crate::arm_pose::DEFAULT_ARM_RETURN_SECONDS
         } else {
@@ -191,7 +369,11 @@ pub fn update_upper_limb_targets(
     let ArmGoals {
         neutral,
         neutral_goals,
-        goals,
+        mut goals,
+        tracking_to_rest,
+        mirrored,
+        position_source,
+        fingers,
         source_seq,
     } = observation_arm_goals(
         binding,
@@ -241,7 +423,7 @@ pub fn update_upper_limb_targets(
                 .into_iter()
                 .zip(neutral)
                 .filter_map(|(c, s)| c.zip(s).and_then(|(c, s)| s.forward(c)))
-                .flat_map(|a| a.motion.into_keys())
+                .flat_map(|a| a.motion.into_iter().flatten().map(|(id, _)| id))
                 .collect();
             let chest = binding
                 .upper_chest
@@ -288,7 +470,7 @@ pub fn update_upper_limb_targets(
     };
     state.producer_body = body_pose.clone();
     let body = match body_pose.as_ref().map(BodyPose::motions).transpose() {
-        Ok(body) => body.unwrap_or_default(),
+        Ok(body) => std::sync::Arc::new(body.unwrap_or_default()),
         Err(e) => {
             report(
                 &mut commands,
@@ -304,6 +486,71 @@ pub fn update_upper_limb_targets(
         .flatten()
         .map(|c| c.rest.total_arm_length)
         .fold(0.0_f32, f32::max);
+    if mirrored != state.mirrored {
+        state.mirrored = mirrored;
+        state.motion = Default::default();
+        state.previous_anchor = [None; 2];
+    }
+    let fresh = state.motion_seq != source_seq;
+    state.motion_seq = source_seq;
+    let current = state.path.current;
+    let mut coast = [None; 2];
+    let mut changed = false;
+    let UpperLimbState {
+        motion,
+        previous_anchor,
+        ..
+    } = &mut *state;
+    for (side, ((motion, prior), slot)) in motion
+        .iter_mut()
+        .zip(previous_anchor)
+        .zip(&mut coast)
+        .enumerate()
+    {
+        let Some((goal, chain)) = goals
+            .get_mut(side)
+            .and_then(Option::as_mut)
+            .zip(chains.get(side).copied().flatten())
+        else {
+            continue;
+        };
+        let source = position_source.get(side).copied().unwrap_or_default();
+        let previous = motion.coast;
+        let weight = if goal.view_axis.is_some() {
+            goal.weight.wrist
+        } else {
+            0.0
+        };
+        let recovered = motion.update(
+            current.get(side).copied().flatten(),
+            weight,
+            source == ArmPositionSource::Wrist,
+            fresh,
+            time.delta_secs(),
+        );
+        changed |= previous != motion.coast;
+        if let Some(target) = motion.coast {
+            if source == ArmPositionSource::ElbowOnly {
+                motion.correct_from_elbow(goal, chain, target);
+            } else if weight >= motion.weight {
+                *slot = Some(motion.free_reach(chain, target));
+            } else if let Some(pose) = target.forward(chain) {
+                // Start the configured loss return at the end of the coast.
+                goal.wrist = pose.wrist;
+            }
+        }
+        if recovered {
+            *prior = None;
+        }
+        if (recovered || (fresh && source == ArmPositionSource::ElbowOnly))
+            && let Some(joints) = current.get(side).copied().flatten()
+        {
+            goal.previous = goal.recovery_motion(chain, joints);
+        }
+    }
+    if changed {
+        state.refine = true;
+    }
     let problem = Problem {
         chains,
         goals,
@@ -318,28 +565,37 @@ pub fn update_upper_limb_targets(
         (None, None) => false,
         _ => true,
     };
+    let tracking_wrist = goals.iter().flatten().any(|goal| goal.weight.wrist > 0.0);
+    let camera_wrist = goals.iter().flatten().any(|goal| goal.view_axis.is_some());
+    // Reserve the first display slot for the admitted neutral pose, even
+    // when both the startup solve and the first camera step finish quickly.
+    let initializing = state.neutral.is_none();
     let (mut status, frame_seconds) = accept_completed_step(
         &mut state,
         &problem,
         goals,
         body_changed,
+        tracking_wrist,
         source_seq,
         time.delta_secs(),
     );
     if state.pending.is_none()
         && state.queued.is_none()
         && (state.solved_goals != Some(goals) || body_changed || state.refine)
-        // A held observation gets the same continuation budget as a new one.
-        // Faster rendering/workers must not add extra optimization steps.
-        && (state.solved_goals.is_none()
-            || state.source_seq != source_seq
-            || state.solve_elapsed >= SOLVE_INTERVAL_SECONDS)
+        && (!camera_wrist
+            || (!state.path.busy()
+                && (state.source_seq != source_seq
+                    || frame_seconds >= 0.5 * RENDER_INTERVAL_SECONDS)))
+        && solve_due(
+            state.solved_goals.is_none() || state.source_seq != source_seq,
+            camera_wrist,
+            state.solve_elapsed,
+        )
     {
         let path = state.path.after_current_segment();
         let anchor = path.current;
-        let anchor_body = path.body.clone();
         let body_curve = body_pose.clone().map(|to| BodyCurve {
-            from: anchor_body.clone().unwrap_or_else(|| to.clone()),
+            from: path.body.clone().unwrap_or_else(|| to.clone()),
             to,
         });
         // Constraint restoration may need more than one work batch. Resume
@@ -349,8 +605,6 @@ pub fn update_upper_limb_targets(
         for (seed, goal) in seed.iter_mut().zip(neutral) {
             if let Some(goal) = goal {
                 if let Some(current) = seed {
-                    current.fingers = goal.fingers.or(current.fingers);
-                    current.finger_weight = goal.finger_weight;
                     current.rest_curl = goal.rest_curl;
                 } else {
                     *seed = Some(goal);
@@ -358,7 +612,7 @@ pub fn update_upper_limb_targets(
             }
         }
         let geometry = std::sync::Arc::clone(geometry);
-        let snapshot = body.clone();
+        let snapshot = std::sync::Arc::clone(&body);
         let neutral_snapshot = std::sync::Arc::clone(&state.neutral_motions);
         let neutral_body_pose = state.neutral_body.clone();
         let chains = [binding.left_arm, binding.right_arm];
@@ -368,7 +622,7 @@ pub fn update_upper_limb_targets(
         // A 30 Hz camera naturally repeats a sample on alternating render
         // ticks. That is not a stopped target: batching four task steps there
         // creates a large jump in the next two-frame display interval.
-        let unchanged = state.solved_goals == Some(goals) && !body_changed;
+        let unchanged = state.solved_goals == Some(goals) && !body_changed && !changed;
         let cached_status = (unchanged && state.source_seq == source_seq)
             .then_some(status)
             .filter(|s| {
@@ -383,43 +637,100 @@ pub fn update_upper_limb_targets(
         let cached_neutral = state.neutral.clone().filter(|n| n.goals == neutral_goals);
         let obsolete = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let search_obsolete = std::sync::Arc::clone(&obsolete);
+        let mut goals_for_step = goals;
+        if state.source_seq != source_seq
+            && state.solve_elapsed < 2.0 * SOLVE_INTERVAL_SECONDS
+            && state.recovery_seed.is_none()
+            && let Some(last) = state.solved_goals
+        {
+            for ((((goal, chain), joints), last), motion) in goals_for_step
+                .iter_mut()
+                .zip(&chains)
+                .zip(anchor.into_iter().zip(state.previous_anchor))
+                .zip(&last)
+                .zip(&state.motion)
+            {
+                if let (Some(goal), Some(chain), (Some(now), Some(prior)), Some(last)) =
+                    (goal, chain, joints, last)
+                    && goal.previous.is_none()
+                    && goal.view_axis.is_some()
+                    && last.view_axis.is_some()
+                    && motion.coast.is_none()
+                {
+                    goal.previous = Some(goal.camera_motion(chain, prior, last));
+                    if let Some(wrist) = goal.predicted_wrist(chain, now, prior, last) {
+                        goal.wrist = wrist;
+                    }
+                }
+            }
+        }
+        for (((goal, chain), coast), priority) in goals_for_step
+            .iter()
+            .zip(&chains)
+            .zip(coast)
+            .zip(&mut state.reach_priority)
+        {
+            *priority = match (goal, chain, coast) {
+                (Some(goal), Some(chain), None) => goal.reach_priority(chain),
+                _ => 0.0,
+            };
+        }
+        // Keep the source clock with this solve, including a worker yield.
+        // A later input must not shorten a path prepared for an older image.
+        state.sample_age = tracked
+            .frame
+            .as_ref()
+            .filter(|f| camera_wrist && Some(f.source_seq) == source_seq)
+            .map_or(0.0, |f| {
+                f.produced_at.0.saturating_sub(f.captured_at.0) as f32 * 1e-9
+            });
         state.solve_elapsed = 0.0;
-        state.pending = Some(PendingSolve {
-            obsolete,
+        let busy = initializing || state.path.busy() || cached_neutral.is_none();
+        let mut task = Box::pin(prepare_step(SolveInput {
+            chains,
+            goals: goals_for_step,
+            coast,
+            neutral_goals,
+            geometry,
+            snapshot,
+            neutral_snapshot,
+            neutral_body_pose,
+            body_curve,
+            path,
+            seed,
+            cached_status,
+            cached_neutral,
+            search_obsolete,
+            extent,
             source_seq,
-            task: pool.spawn(async move {
-                prepare_step(SolveInput {
-                    chains,
-                    goals,
-                    neutral_goals,
-                    geometry,
-                    snapshot,
-                    neutral_snapshot,
-                    neutral_body_pose,
-                    body_curve,
-                    path,
-                    seed,
-                    cached_status,
-                    cached_neutral,
-                    search_obsolete,
-                    extent,
-                    source_seq,
-                })
-            }),
-        });
+        }));
         state.solved_goals = Some(goals);
         state.solved_body = body_pose;
+        if let Some(prepared) =
+            local_step_this_tick(task.as_mut(), camera_wrist, busy, frame_seconds)
+        {
+            state.queued = Some(prepared);
+            status = adopt_path(&mut state, status, tracking_wrist, frame_seconds);
+        } else {
+            state.pending = Some(PendingSolve {
+                obsolete,
+                source_seq,
+                task: pool.spawn(task),
+            });
+        }
     }
     status = apply_arm_targets(
         &mut commands,
         root,
         binding.generation,
-        chains,
+        fingers,
         &problem,
         &mut state,
         &mut targets,
         status,
         frame_seconds,
+        tracking_to_rest.inverse(),
+        time.delta_secs(),
     );
     if let Some(body) = &state.path.body {
         let mut transforms = transform_queries.p1();
@@ -437,9 +748,13 @@ pub fn update_upper_limb_targets(
 }
 
 struct ArmGoals {
+    tracking_to_rest: Quat,
     neutral: [Option<ArmJoints>; 2],
     neutral_goals: [Option<ArmGoal>; 2],
     goals: [Option<ArmGoal>; 2],
+    mirrored: bool,
+    position_source: [ArmPositionSource; 2],
+    fingers: [Option<(HandFingerPose, f32)>; 2],
     source_seq: Option<vtuber_core::FrameSeq>,
 }
 
@@ -480,6 +795,10 @@ fn observation_arm_goals(
     let (observations, weights) = frame
         .map(|f| vtuber_core::mirror::MotionMirror::new(mirrored).arms(f.targets, f.weights))
         .unwrap_or_default();
+    let mut position_source = frame.map_or([ArmPositionSource::Missing; 2], |f| f.position_source);
+    if mirrored {
+        position_source.reverse();
+    }
     let torso = binding
         .upper_chest
         .or(binding.chest)
@@ -501,6 +820,7 @@ fn observation_arm_goals(
     let mut neutral = [None, None];
     let mut neutral_goals = [None, None];
     let mut goals = [None, None];
+    let mut fingers = [None, None];
     let chains = [binding.left_arm.as_ref(), binding.right_arm.as_ref()];
     let observed = [observations.left, observations.right];
     let weights = [weights.left, weights.right];
@@ -526,7 +846,11 @@ fn observation_arm_goals(
         let initial = profile_goal.neutral;
         *slot = Some(initial);
         let mut wanted = ArmGoal {
+            previous: None,
             wrist: profile_goal.wrist,
+            view_axis: None,
+            bend: None,
+            elbow_plane: None,
             elbow: None,
             palm: None,
             shoulder: None,
@@ -563,7 +887,34 @@ fn observation_arm_goals(
                         tracking_to_rest,
                     );
                     wanted.wrist = target.wrist;
+                    wanted.view_axis = (weight.wrist > 0.0).then_some(tracking_to_rest * Vec3::Z);
                     wanted.elbow = Some(target.elbow_pole);
+                    if weight.pole > 0.0
+                        && weight.wrist > 0.0
+                        && let Some(upper) =
+                            (target.elbow_pole - chain.rest.upper_arm.position).try_normalize()
+                        && let Some(lower) = (target.wrist - target.elbow_pole).try_normalize()
+                    {
+                        let bend = upper.angle_between(lower);
+                        wanted.bend = (bend <= crate::arm::ELBOW_FLEXION_LIMIT_RAD).then_some(bend);
+                        // The elbow and wrist are independently timed. A noisy
+                        // elbow must not shorten the observed wrist ray. Spend
+                        // the remaining reach on the less certain depth.
+                        let origin = chain.rest.upper_arm.position;
+                        wanted.elbow = Some(origin + upper * chain.rest.upper_arm_length);
+                        let axis = tracking_to_rest * Vec3::Z;
+                        let ray = target.wrist - origin;
+                        let reach = chain.rest.total_arm_length;
+                        wanted.wrist = origin + ArmGoal::wrist_ray(ray, axis, reach);
+                        // At arm-down the plane is singular. Guide an inward
+                        // swing around the front of the torso. In particular,
+                        // atan2(-0, negative) would select the posterior limit.
+                        let lateral = chain.side.outward_sign() * upper.x;
+                        let forward = upper.z.max(0.12 - 0.6 * lateral.max(0.0));
+                        let [(min, max), ..] = crate::upper_limb::BOUNDS;
+                        let plane = forward.atan2(lateral).clamp(min, max);
+                        wanted.elbow_plane = Some((plane, lateral.hypot(forward)));
+                    }
                     wanted.palm =
                         observed
                             .palm_normal
@@ -575,7 +926,13 @@ fn observation_arm_goals(
                                     tracking_to_rest * Vec3::from_array(f),
                                 )
                             });
+                    // Finger articulation is already smoothed on the render clock.
+                    // It moves no collision capsule and needs no arm solve.
+                    if let Some(digits) = fingers.get_mut(side) {
+                        *digits = observed.fingers.map(|pose| (pose, weight.fingers));
+                    }
                     wanted.weight = weight;
+                    wanted.weight.fingers = 0.0;
                     if let Some((thorax, width)) = thorax.zip(shoulder_width)
                         && let Some(offset) = thorax.shoulder_offsets.get(side)
                         && let Some(neutral_centre) = initial_shoulder
@@ -585,16 +942,15 @@ fn observation_arm_goals(
                         wanted.shoulder = Some(centre);
                         // A visible thorax must not hold an unobserved arm's
                         // shoulder away from its cached resting posture.
-                        wanted.shoulder_weight =
-                            thorax.weight * weight.wrist.max(weight.pole).max(weight.palm);
+                        wanted.shoulder_weight = thorax.weight * weight.pole;
+                    }
+                    // The tracked offsets use the same origin even when a
+                    // manual shoulder trim is the only available correction.
+                    if let Some(centre) = wanted.shoulder {
                         wanted.wrist += centre - chain.rest.upper_arm.position;
                         wanted.elbow = wanted
                             .elbow
                             .map(|p| p + centre - chain.rest.upper_arm.position);
-                    }
-                    if let Some(state) = slot {
-                        state.fingers = observed.fingers;
-                        state.finger_weight = weight.fingers;
                     }
                 }
             }
@@ -640,6 +996,10 @@ fn observation_arm_goals(
         neutral,
         neutral_goals,
         goals,
+        tracking_to_rest,
+        mirrored,
+        position_source,
+        fingers,
         source_seq,
     }
 }
@@ -651,6 +1011,7 @@ fn accept_completed_step(
     problem: &Problem<'_>,
     goals: [Option<ArmGoal>; 2],
     body_changed: bool,
+    tracking_wrist: bool,
     source_seq: Option<vtuber_core::FrameSeq>,
     delta_seconds: f32,
 ) -> (SolveStatus, f32) {
@@ -680,6 +1041,20 @@ fn accept_completed_step(
         state.pending = None;
     }
     let mut status = state.status.unwrap_or(SolveStatus::Solving);
+    // A newly observed reach supersedes the unplayed part of a camera
+    // path. Never detach a worker from its anchor or cut a profile ease.
+    if state.source_seq != source_seq
+        && state.queued.is_none()
+        && state.pending.is_none()
+        && state.recovery_seed.is_none()
+        && state
+            .solved_goals
+            .is_some_and(|last| last.iter().flatten().any(|g| g.view_axis.is_some()))
+        && goals.iter().flatten().any(|g| g.view_axis.is_some())
+        && matches!(status, SolveStatus::Feasible { .. })
+    {
+        state.path.redirect();
+    }
     let mut frame_seconds = delta_seconds;
     if matches!(status, SolveStatus::Feasible { .. }) && state.path.busy() {
         let current = state.path.current;
@@ -692,6 +1067,36 @@ fn accept_completed_step(
             }
         }
     }
+    status = adopt_path(state, status, tracking_wrist, frame_seconds);
+    if state.pending.is_none()
+        && state.queued.is_none()
+        && state.solved_goals == Some(goals)
+        && !body_changed
+        && !state.refine
+    {
+        // A new sequence with identical inputs uses the same admitted
+        // solution. Retain provenance without solving that pose again.
+        state.source_seq = source_seq;
+    }
+    (status, frame_seconds)
+}
+
+/// Align movement with the original camera interval. At rest keep both
+/// display samples. The angular travel bound in JointPath::retime always
+/// takes precedence over this deadline.
+fn camera_playback(age: f32, waited: f32, priority: f32) -> f32 {
+    let active = (priority * 4.0).min(1.0);
+    let elapsed = age.min(RENDER_INTERVAL_SECONDS) * active;
+    let lead = RENDER_INTERVAL_SECONDS * (1.0 - (1.0 - priority).powi(2));
+    (SOLVE_INTERVAL_SECONDS - waited - elapsed.max(lead)).max(RENDER_INTERVAL_SECONDS)
+}
+
+fn adopt_path(
+    state: &mut UpperLimbState,
+    mut status: SolveStatus,
+    tracking_wrist: bool,
+    frame_seconds: f32,
+) -> SolveStatus {
     // A frame may cross the endpoint. Carry its remaining time into the
     // prefetched path instead of rounding every camera interval up to a tick.
     if !state.path.busy()
@@ -707,7 +1112,30 @@ fn accept_completed_step(
             if state.solved_goals.is_none() {
                 prepared.path.transition_seconds = state.path.transition_seconds;
             }
-            prepared.path.retime(SOLVE_INTERVAL_SECONDS);
+            // Resample the reach across the camera interval. Avoid a
+            // stop at every other display tick, even for tiny motions.
+            let camera = state
+                .solved_goals
+                .unwrap_or_default()
+                .map(|g| g.is_some_and(|g| g.view_axis.is_some()));
+            let playback = if tracking_wrist {
+                let waited = (state.solve_elapsed - frame_seconds).max(0.0);
+                let [left, right] = state.reach_priority;
+                camera_playback(state.sample_age, waited, left.max(right))
+            } else {
+                SOLVE_INTERVAL_SECONDS
+            };
+            prepared.path.retime(playback, camera, state.reach_priority);
+            // Measure velocity from one observation to the next. A
+            // refinement on a held sample is not a camera displacement.
+            if state.source_seq != prepared.source_seq {
+                state.previous_anchor = prepared.anchor;
+                for (previous, tracked) in state.previous_anchor.iter_mut().zip(camera) {
+                    if !tracked || !prepared.path.busy() {
+                        *previous = None;
+                    }
+                }
+            }
             state.path = prepared.path;
             status = prepared.status;
             state.refine = prepared.refine;
@@ -720,17 +1148,7 @@ fn accept_completed_step(
             state.solved_goals = None;
         }
     }
-    if state.pending.is_none()
-        && state.queued.is_none()
-        && state.solved_goals == Some(goals)
-        && !body_changed
-        && !state.refine
-    {
-        // A new sequence with identical inputs uses the same admitted
-        // solution. Retain provenance without solving that pose again.
-        state.source_seq = source_seq;
-    }
-    (status, frame_seconds)
+    status
 }
 
 #[expect(
@@ -741,12 +1159,14 @@ fn apply_arm_targets(
     commands: &mut Commands,
     root: Entity,
     generation: crate::lifecycle::AvatarGeneration,
-    chains: [Option<&crate::arm::ArmChainBinding>; 2],
+    fingers: [Option<(HandFingerPose, f32)>; 2],
     problem: &Problem<'_>,
     state: &mut UpperLimbState,
     targets: &mut DynamicArmTargets,
     mut status: SolveStatus,
     frame_seconds: f32,
+    rest_to_tracking: Quat,
+    dt: f32,
 ) -> SolveStatus {
     if matches!(status, SolveStatus::Feasible { .. }) {
         let current = state.path.current;
@@ -757,14 +1177,9 @@ fn apply_arm_targets(
             status = error;
             state.refine = false;
         }
-        let displayed_body = state.path.body.as_ref().map(BodyPose::motions).transpose();
-        let evaluation = displayed_body.and_then(|body| {
-            Problem {
-                body: body.as_ref().unwrap_or(problem.body),
-                ..*problem
-            }
-            .kinematics(state.path.current)
-        });
+        // The complete segment and its body curve have already passed CCD.
+        // FK for display only needs the current joints and the arm bindings.
+        let evaluation = problem.pose(state.path.current);
         match evaluation {
             Ok(evaluation) if problem.feasible(&evaluation) => {
                 if targets.left.is_none() && targets.right.is_none() {
@@ -773,8 +1188,17 @@ fn apply_arm_targets(
                 let [left, right] = std::array::from_fn(|side| {
                     let arm = evaluation.arms.get(side)?.as_ref()?;
                     let joints = state.path.current.get(side).copied().flatten()?;
-                    let chain = chains.get(side).copied().flatten()?;
-                    Some(joints.display_pose(chain, arm.resolved))
+                    let chain = problem.chains.get(side).copied().flatten()?;
+                    if let Some(history) = state.motion.get_mut(side)
+                        && history.sample.is_some()
+                    {
+                        let ray = |p: Vec3| {
+                            (rest_to_tracking * (p - arm.shoulder) / chain.rest.total_arm_length)
+                                .truncate()
+                        };
+                        history.remember([ray(arm.elbow), ray(arm.wrist)], dt);
+                    }
+                    Some(joints.display_pose(chain, arm.resolved, *fingers.get(side)?))
                 });
                 state.displayed_path_seq = state.path.current_seq;
                 *targets = DynamicArmTargets {
@@ -801,9 +1225,10 @@ fn apply_arm_targets(
 struct SolveInput {
     chains: [Option<crate::arm::ArmChainBinding>; 2],
     goals: [Option<ArmGoal>; 2],
+    coast: [Option<ArmJoints>; 2],
     neutral_goals: [Option<ArmGoal>; 2],
     geometry: std::sync::Arc<crate::collision::CollisionGeometry>,
-    snapshot: std::collections::HashMap<Entity, crate::collision::BoneMotion>,
+    snapshot: std::sync::Arc<std::collections::HashMap<Entity, crate::collision::BoneMotion>>,
     neutral_snapshot:
         std::sync::Arc<std::collections::HashMap<Entity, crate::collision::BoneMotion>>,
     neutral_body_pose: Option<BodyPose>,
@@ -817,10 +1242,12 @@ struct SolveInput {
     source_seq: Option<vtuber_core::FrameSeq>,
 }
 
-fn prepare_step(input: SolveInput) -> PreparedStep {
+async fn prepare_step(input: SolveInput) -> PreparedStep {
+    let started = std::time::Instant::now();
     let SolveInput {
         chains,
         goals,
+        coast,
         neutral_goals,
         geometry,
         snapshot,
@@ -894,9 +1321,7 @@ fn prepare_step(input: SolveInput) -> PreparedStep {
     }
     let mut goals = goals;
     for (goal, neutral) in goals.iter_mut().zip(neutral_solution.pose) {
-        if let Some((goal, mut neutral)) = goal.as_mut().zip(neutral) {
-            neutral.fingers = goal.neutral.fingers;
-            neutral.finger_weight = goal.neutral.finger_weight;
+        if let Some((goal, neutral)) = goal.as_mut().zip(neutral) {
             goal.neutral = neutral;
             let [_, _, _, _, _, _, _, protract, elevate] = neutral.angles;
             goal.neutral_girdle = Some(Vec2::new(protract, elevate));
@@ -904,6 +1329,9 @@ fn prepare_step(input: SolveInput) -> PreparedStep {
     }
     for (goal, chain) in goals.iter_mut().zip(chains.iter()) {
         if let Some((goal, chain)) = goal.as_mut().zip(chain.as_ref())
+            // Preserve the observed bend plane. Searching for a different
+            // swivel around a crossed wrist can reverse the entire elbow.
+            && goal.view_axis.is_none()
             && goal.weight.wrist > 0.0
             && goal.weight.pole > 0.0
             && let Some(elbow) = goal.elbow
@@ -935,15 +1363,23 @@ fn prepare_step(input: SolveInput) -> PreparedStep {
             *seed = Some(goal.neutral);
         }
     }
+    // Only observed arms contribute IK tasks. Both arms still participate
+    // in contact restoration and in the final continuous path check.
+    let mut fit = problem;
+    for (goal, predicted) in fit.goals.iter_mut().zip(coast) {
+        if predicted.is_some() {
+            *goal = None;
+        }
+    }
     let (mut next, mut status) = if let Some(status) = cached_status {
         (seed, status)
     } else {
-        problem.solve(seed, 1)
+        fit.camera_step(seed, started).await
     };
     // Keep the continuation step independent of worker count.
     // Extra workers finish the same contact restoration sooner.
     if matches!(status, SolveStatus::NoFeasibleSolution) && next != seed {
-        (next, status) = problem.solve(next, 1);
+        (next, status) = fit.solve(next, 1);
     }
     let unfinished = |from, to, status| {
         from != to
@@ -960,9 +1396,20 @@ fn prepare_step(input: SolveInput) -> PreparedStep {
     let recovery_seed = (matches!(status, SolveStatus::NoFeasibleSolution)
         && unfinished(seed, next, status))
     .then_some(next);
+    if matches!(status, SolveStatus::Feasible { .. }) {
+        for ((arm, start), predicted) in next.iter_mut().zip(anchor).zip(coast) {
+            // A required contact restoration takes precedence over inertia.
+            if predicted.is_some() && *arm == start {
+                *arm = predicted;
+            }
+        }
+    }
     if matches!(status, SolveStatus::Feasible { .. })
         && (next != path.current || body_curve.as_ref().is_some_and(|c| !c.from.same(&c.to)))
     {
+        if started.elapsed() >= std::time::Duration::from_millis(1) {
+            bevy::tasks::futures_lite::future::yield_now().await;
+        }
         path.route_seq = source_seq;
         let admitted = path.plan(&problem, next, &search_obsolete);
         match admitted {
@@ -1045,9 +1492,186 @@ mod tests {
     use crate::arm::{ArmChainBinding, ArmSide, RestSpaceBonePose};
     use bevy_vrm1::prelude::RestTransform;
     use vtuber_core::arm_tracking::{
-        ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmPositionSource, ArmTrackingTarget,
-        ArmTrackingTargets,
+        ArmBlendWeight, ArmBlendWeights, ArmControlFrame, ArmTrackingTarget, ArmTrackingTargets,
     };
+
+    #[test]
+    fn late_arrival_spends_only_unused_interpolation_time() {
+        let tick = RENDER_INTERVAL_SECONDS;
+        let early = camera_playback(0.0, 0.0, 0.25);
+        let late = camera_playback(0.8 * tick, 0.0, 0.25);
+        assert!(tick < late && late < early);
+        assert_eq!(camera_playback(tick, 0.0, 0.0), 2.0 * tick);
+        assert_eq!(camera_playback(tick, tick, 1.0), tick);
+        assert_eq!(camera_playback(0.0, tick, 0.25), tick);
+    }
+
+    #[test]
+    fn loss_continues_the_displayed_reach_once_then_brakes_until_reacquisition() {
+        let pose = |bend| crate::upper_limb::tests::state(0.0, 0.5, -0.2, bend);
+        let mut motion = ArmMotion::default();
+        let dt = RENDER_INTERVAL_SECONDS;
+        motion.update(Some(pose(0.5)), 1.0, true, true, dt);
+        motion.update(Some(pose(0.55)), 1.0, true, false, dt);
+        motion.update(Some(pose(0.6)), 1.0, false, true, dt);
+        let first = motion.coast.unwrap();
+        assert!((first.angles[3] - 0.7).abs() < 1e-6);
+        motion.update(Some(pose(0.65)), 1.0, false, false, dt);
+        assert_eq!(motion.coast, Some(first));
+        // Contact allowed only half of the intended motion. Use the
+        // displacement actually displayed, never the original proposal.
+        motion.update(Some(pose(0.65)), 1.0, false, true, dt);
+        assert!((motion.coast.unwrap().angles[3] - 0.675).abs() < 1e-6);
+        for _ in 0..10 {
+            motion.update(Some(pose(0.675)), 1.0, false, true, SOLVE_INTERVAL_SECONDS);
+            assert_eq!(motion.coast, Some(pose(0.675)));
+        }
+        assert!(motion.update(Some(pose(0.675)), 1.0, true, false, dt));
+        assert!(motion.coast.is_none());
+        let mut held = motion;
+        assert!(held.update(Some(pose(0.67)), 1.0, true, false, dt));
+        assert!(!held.update(Some(pose(0.65)), 1.0, true, true, dt));
+        motion.update(Some(pose(0.575)), 1.0, false, true, SOLVE_INTERVAL_SECONDS);
+        assert!((motion.coast.unwrap().angles[3] - 0.475).abs() < 1e-6);
+        motion.update(Some(pose(0.475)), 0.0, false, true, dt);
+        assert!(motion.coast.is_none() && motion.sample.is_none());
+    }
+
+    #[test]
+    fn forecast_uses_display_velocity_and_converts_back_from_the_mirror() {
+        let generation = crate::AvatarGeneration(2);
+        let mut state = UpperLimbState {
+            generation: Some(generation),
+            mirrored: true,
+            status: Some(SolveStatus::Feasible {
+                residual: 0.0,
+                converged: true,
+            }),
+            ..Default::default()
+        };
+        let dt = RENDER_INTERVAL_SECONDS;
+        let [l, r] = &mut state.motion;
+        l.remember([Vec2::ZERO; 2], dt);
+        l.remember([Vec2::X * 0.02, Vec2::X * 0.05], dt);
+        r.remember([Vec2::Y * 0.2, Vec2::Y * 0.6], dt);
+        let [left, right] = state.arm_forecast(generation).unwrap();
+        assert_eq!(left.wrist, [0.0, 0.6]);
+        assert_eq!(right.elbow, [-0.04, 0.0]);
+        assert_eq!(right.wrist, [-0.1, 0.0]);
+        assert!(state.arm_forecast(crate::AvatarGeneration(3)).is_none());
+        state.status = Some(SolveStatus::BlockedPath);
+        assert!(state.arm_forecast(generation).is_none());
+    }
+
+    #[test]
+    fn a_missing_sample_cannot_extend_a_joint_past_its_limit_or_extrapolate_the_palm() {
+        let mut motion = ArmMotion::default();
+        let before = crate::upper_limb::tests::state(0.0, 0.55, -0.2, 0.15);
+        let mut now = crate::upper_limb::tests::state(0.0, 0.5, -0.2, 0.03);
+        now.angles[5] = 0.3;
+        motion.update(Some(before), 1.0, true, true, SOLVE_INTERVAL_SECONDS);
+        motion.update(Some(now), 1.0, false, true, SOLVE_INTERVAL_SECONDS);
+        let next = motion.coast.unwrap();
+        assert!(next.valid());
+        assert_eq!(next.angles[3], 0.0);
+        assert_eq!(next.angles[4..], now.angles[4..]);
+        assert!(now.travel_to(next) <= crate::upper_limb_solver::MAX_STEP_RADIANS + 1e-6);
+    }
+
+    fn redirected_camera_path(fresh: bool, tracking: bool) -> bool {
+        let chain = crate::upper_limb::tests::chain(ArmSide::Left);
+        let mut goal = ArmGoal::resting(&chain, Default::default()).unwrap();
+        goal.view_axis = Some(Vec3::Z);
+        goal.weight.wrist = 1.0;
+        let goals = [tracking.then_some(goal), None];
+        let problem = Problem {
+            chains: [Some(&chain), None],
+            goals,
+            geometry: &crate::collision::CollisionGeometry::default(),
+            body: &std::collections::HashMap::new(),
+            body_curve: None,
+            tolerance: 64.0 * f32::EPSILON,
+        };
+        let start = [
+            Some(crate::upper_limb::tests::state(0.0, 0.5, -0.2, 0.7)),
+            None,
+        ];
+        let end = [
+            Some(crate::upper_limb::tests::state(0.12, 0.5, -0.2, 0.7)),
+            None,
+        ];
+        let mut state = UpperLimbState {
+            status: Some(SolveStatus::Feasible {
+                residual: 0.0,
+                converged: false,
+            }),
+            solved_goals: Some([Some(goal), None]),
+            source_seq: Some(vtuber_core::FrameSeq(1)),
+            refine: true,
+            ..Default::default()
+        };
+        state.path.advance(&problem, start, 0.0).unwrap();
+        state
+            .path
+            .advance(&problem, end, RENDER_INTERVAL_SECONDS)
+            .unwrap();
+        let sample = state.path.current;
+        let (_, remaining) = accept_completed_step(
+            &mut state,
+            &problem,
+            goals,
+            false,
+            tracking,
+            Some(vtuber_core::FrameSeq(if fresh { 2 } else { 1 })),
+            RENDER_INTERVAL_SECONDS,
+        );
+        state.path.current == sample && !state.path.busy() && remaining == RENDER_INTERVAL_SECONDS
+    }
+
+    #[test]
+    #[ignore = "generated Quint ITF traces"]
+    fn quint_arm_cadence() {
+        use crate::quint_tests::replay::{number, traces};
+        traces("arm_cadence", |states| {
+            let mut motion = ArmMotion::default();
+            let pose = crate::upper_limb::tests::state(0.0, 0.5, -0.2, 0.7);
+            for row in states.iter().skip(1) {
+                let elapsed = number(&row["elapsed"]) as f32 / 60.0;
+                let fresh = row["fresh"].as_bool().unwrap();
+                let tracking = row["tracking"].as_bool().unwrap();
+                let seen = row["seen"].as_bool().unwrap();
+                let recovered = motion.update(
+                    Some(pose),
+                    if tracking { 1.0 } else { 0.0 },
+                    seen,
+                    fresh,
+                    RENDER_INTERVAL_SECONDS,
+                );
+                assert_eq!(row["correcting"], recovered);
+                assert_eq!(number(&row["gap"]), i64::from(motion.misses));
+                assert_eq!(motion.coast.is_some(), tracking && !seen);
+                let due = solve_due(fresh, tracking, elapsed);
+                assert_eq!(row["due"], due);
+                let slot = row["slot"].as_str().unwrap();
+                let redirected = slot == "live" && redirected_camera_path(fresh, tracking);
+                assert_eq!(row["redirected"], redirected);
+                let busy = slot == "busy" || (slot == "live" && !redirected);
+                let remaining = if slot == "spent" {
+                    0.0
+                } else {
+                    RENDER_INTERVAL_SECONDS
+                };
+                let step = async {
+                    if slot == "late" {
+                        std::future::pending::<()>().await;
+                    }
+                };
+                let immediate =
+                    due && local_step_this_tick(step, tracking, busy, remaining).is_some();
+                assert_eq!(row["sameTick"], immediate);
+            }
+        });
+    }
 
     #[test]
     #[ignore = "generated Quint ITF traces"]
@@ -1088,13 +1712,20 @@ mod tests {
             for row in states {
                 eval.clearance = boundary(contact_limit, number(&row["clearance"]));
                 eval.joint_margin = boundary(0.0, number(&row["joint"]));
-                assert_eq!(row["admitted"], problem.feasible(&eval));
 
                 // The renderer receives the planner's contact decision and actual joints.
                 // Use two elbow angles so a rejected replacement is visible in the bone output.
                 let outside = number(&row["joint"]) < 0;
-                let joints = physical_pose(number(&row["candidate"]), outside);
-                assert_eq!(joints.forward(&chain).unwrap().joint_margin < 0.0, outside);
+                let candidate = number(&row["candidate"]);
+                let mut joints = physical_pose(candidate, outside);
+                if candidate == 3 {
+                    joints.angles[5] = crate::upper_limb::BOUNDS[5].1;
+                    joints.angles[6] = crate::upper_limb::BOUNDS[6].1;
+                    assert!(joints.forward(&chain).is_none());
+                } else {
+                    assert_eq!(joints.forward(&chain).unwrap().joint_margin < 0.0, outside);
+                }
+                assert_eq!(row["admitted"], problem.feasible(&eval) && joints.valid());
                 state.path.current = [Some(joints), None];
                 let contact_status = if number(&row["clearance"]) < 0 {
                     SolveStatus::BlockedPath
@@ -1108,12 +1739,14 @@ mod tests {
                     &mut world.commands(),
                     root,
                     crate::AvatarGeneration(1),
-                    problem.chains,
+                    [None; 2],
                     &problem,
                     &mut state,
                     &mut targets,
                     contact_status,
                     0.0,
+                    Quat::IDENTITY,
+                    RENDER_INTERVAL_SECONDS,
                 );
                 assert_eq!(
                     row["admitted"],
@@ -1122,7 +1755,7 @@ mod tests {
                 let displayed = number(&row["displayed"]);
                 let expected = (displayed != 0).then(|| {
                     let joints = physical_pose(displayed, false);
-                    joints.display_pose(&chain, joints.forward(&chain).unwrap().resolved)
+                    joints.display_pose(&chain, joints.forward(&chain).unwrap().resolved, None)
                 });
                 assert_eq!(targets.left, expected);
             }
@@ -1427,6 +2060,7 @@ mod tests {
                 &mut state,
                 &problem,
                 [None, None],
+                false,
                 false,
                 Some(vtuber_core::FrameSeq(3)),
                 1.0 / 60.0,
